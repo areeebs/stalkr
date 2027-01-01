@@ -1,6 +1,28 @@
 import SwiftUI
 import SentinelCore
 
+// MARK: - Design tokens
+//
+// Deliberately not NavigationSplitView/List: those two components *are* the
+// generic "default macOS app" look this was built to get away from — their
+// vibrancy materials, selection highlight and row chrome are system-drawn
+// and can't be fully restyled. Everything below is drawn by us instead, flat,
+// with one signature device (the status rail) carrying all the color, and
+// monospace reserved strictly for genuine data (hosts, bytes, counts) —
+// never used decoratively on labels or prose.
+extension Color {
+    static let stalkrBase = Color(red: 0.039, green: 0.055, blue: 0.078)
+    static let stalkrSurface = Color(red: 0.071, green: 0.090, blue: 0.118)
+    static let stalkrSurfaceRaised = Color(red: 0.102, green: 0.125, blue: 0.157)
+    static let stalkrTextPrimary = Color(red: 0.91, green: 0.93, blue: 0.95)
+    static let stalkrTextSecondary = Color(red: 0.53, green: 0.58, blue: 0.64)
+    static let stalkrHairline = Color.white.opacity(0.08)
+    /// Nominal/clean status — a cold cyan, not the generic SaaS acid-green.
+    static let stalkrNominal = Color(red: 0.24, green: 0.74, blue: 0.80)
+    /// A tracker/medium-severity finding — amber, matched to real SOC dashboards.
+    static let stalkrWarning = Color(red: 0.88, green: 0.62, blue: 0.22)
+}
+
 enum ConnectionFilter: String, CaseIterable {
     case all = "All"
     case flagged = "Flagged"
@@ -15,34 +37,62 @@ enum UsageRange: String, CaseIterable {
 
 struct MainWindowView: View {
     @EnvironmentObject var state: AppState
-    @State private var selectedSender: String? = nil  // nil = "All Apps"
+    @State private var selectedSender: String? = nil  // nil = all apps
     @State private var filter: ConnectionFilter = .all
     @State private var selectedConnection: ConnectionRecord.ID? = nil
     @State private var started = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var sidebarCollapsed = false
+
+    /// The one element that carries color in this whole design: an ambient
+    /// rail down the window's left edge, reflecting the worst thing
+    /// currently true about the system — the way a recording light or a
+    /// network tap's LED would.
+    private var systemStatusColor: Color {
+        if state.connections.contains(where: \.isThreat) { return .chipDeep }
+        if state.connections.contains(where: \.isFlagged) { return .stalkrWarning }
+        return .stalkrNominal
+    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            SenderSidebar(selectedSender: $selectedSender)
-        } content: {
-            ConnectionListPane(
-                selectedSender: selectedSender,
-                filter: $filter,
-                selectedConnection: $selectedConnection
-            )
-        } detail: {
-            if let id = selectedConnection, let record = state.connections.first(where: { $0.id == id }) {
-                ConnectionDetailPane(record: record)
-            } else {
-                emptyDetail
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(systemStatusColor)
+                .frame(width: 3)
+
+            if !sidebarCollapsed {
+                SenderSidebar(selectedSender: $selectedSender)
+                    .frame(width: 220)
+                Divider().overlay(Color.stalkrHairline)
             }
+
+            VStack(spacing: 0) {
+                topStrip
+                Divider().overlay(Color.stalkrHairline)
+
+                HStack(spacing: 0) {
+                    ConnectionListPane(
+                        selectedSender: selectedSender,
+                        filter: $filter,
+                        selectedConnection: $selectedConnection
+                    )
+                    .frame(minWidth: 380, idealWidth: 460)
+
+                    Divider().overlay(Color.stalkrHairline)
+
+                    Group {
+                        if let id = selectedConnection, let record = state.connections.first(where: { $0.id == id }) {
+                            ConnectionDetailPane(record: record)
+                        } else {
+                            emptyDetail
+                        }
+                    }
+                    .frame(minWidth: 300)
+                }
+            }
+            .background(Color.stalkrBase)
         }
-        .navigationSplitViewStyle(.balanced)
-        // NavigationSplitView already provides its own native sidebar-toggle
-        // button in the toolbar once given a columnVisibility binding — an
-        // extra manual one here just duplicated it (two icons shown side by
-        // side). Removed; the native one already does the hover/tooltip
-        // behavior that was asked for.
+        .background(Color.stalkrBase)
+        .frame(minWidth: 860, minHeight: 520)
         .task {
             guard !started else { return }
             started = true
@@ -50,19 +100,91 @@ struct MainWindowView: View {
         }
     }
 
+    private var topStrip: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { sidebarCollapsed.toggle() }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .foregroundStyle(Color.stalkrTextSecondary)
+            }
+            .buttonStyle(.plain)
+            .help(sidebarCollapsed ? "Show the app list" : "Hide the app list")
+
+            PredatorMark(color: .chip, size: 16)
+            Text("STALKR")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.stalkrTextPrimary)
+                .tracking(0.5)
+
+            HStack(spacing: 5) {
+                Circle().fill(systemStatusColor).frame(width: 5, height: 5)
+                Text(statusLabel)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.stalkrTextSecondary)
+            }
+
+            Spacer()
+            domainVisibilityToggle
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) {
+            if let error = state.domainVisibilityError {
+                Text(error)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.stalkrTextSecondary)
+                    .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var statusLabel: String {
+        if state.connections.contains(where: \.isThreat) { return "Threat detected" }
+        if state.connections.contains(where: \.isFlagged) { return "Flags present" }
+        return "Watching"
+    }
+
+    private var domainVisibilityToggle: some View {
+        Button {
+            if state.domainVisibilityOn {
+                state.disableDomainVisibility()
+            } else {
+                state.enableDomainVisibility()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if state.domainVisibilityBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: state.domainVisibilityOn ? "eye.fill" : "eye.slash")
+                }
+                Text(state.domainVisibilityOn ? "Real domains: On" : "Real domains: Off")
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(state.domainVisibilityOn ? Color.stalkrNominal : Color.stalkrTextSecondary)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.stalkrHairline, lineWidth: 1))
+        .disabled(state.domainVisibilityBusy)
+        .help("Runs a local DNS proxy so connections show the real domain queried, not just the IP. Requires an admin prompt to change your DNS settings.")
+    }
+
     private var emptyDetail: some View {
         VStack(spacing: 10) {
-            PredatorMark(color: .chip.opacity(0.4), size: 36)
+            PredatorMark(color: Color.stalkrTextSecondary.opacity(0.5), size: 36)
             Text("Select a connection")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.stalkrTextSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial)
+        .background(Color.stalkrBase)
     }
 }
 
-// MARK: - Sidebar ("Who's sending")
+// MARK: - Sidebar
 
 struct SenderSidebar: View {
     @EnvironmentObject var state: AppState
@@ -76,32 +198,45 @@ struct SenderSidebar: View {
         state.senders.reduce(0) { $0 + $1.flaggedCount }
     }
 
+    private var sortedSenders: [SenderSummary] {
+        state.senders.sorted { ($0.bytesSent + $0.bytesReceived) > ($1.bytesSent + $1.bytesReceived) }
+    }
+
     var body: some View {
-        List(selection: $selectedSender) {
-            Section {
+        ScrollView {
+            VStack(spacing: 2) {
                 SenderRow(
-                    name: "All Apps",
+                    name: "All apps",
                     bytes: totalBytes,
                     badgeCount: totalFlagged,
-                    isEverything: true
+                    isEverything: true,
+                    isSelected: selectedSender == nil
                 )
-                .tag(String?.none)
-            }
+                .onTapGesture { selectedSender = nil }
 
-            Section("Applications · \(state.senders.count)") {
-                ForEach(state.senders.sorted { ($0.bytesSent + $0.bytesReceived) > ($1.bytesSent + $1.bytesReceived) }) { sender in
+                Divider().overlay(Color.stalkrHairline).padding(.vertical, 6)
+
+                Text("\(state.senders.count) applications")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.stalkrTextSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
+
+                ForEach(sortedSenders) { sender in
                     SenderRow(
                         name: sender.processName,
                         bytes: sender.bytesSent + sender.bytesReceived,
                         badgeCount: sender.flaggedCount,
-                        isEverything: false
+                        isEverything: false,
+                        isSelected: selectedSender == sender.processName
                     )
-                    .tag(String?.some(sender.processName))
+                    .onTapGesture { selectedSender = sender.processName }
                 }
             }
+            .padding(.vertical, 10)
         }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+        .background(Color.stalkrSurface)
     }
 }
 
@@ -110,27 +245,32 @@ struct SenderRow: View {
     let bytes: Int64
     let badgeCount: Int
     let isEverything: Bool
+    let isSelected: Bool
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                    .font(.system(size: 12, weight: isEverything ? .bold : .medium))
+                    .font(.system(size: 12, weight: isEverything || isSelected ? .semibold : .regular))
+                    .foregroundStyle(Color.stalkrTextPrimary)
                 Text(ByteFormat.string(bytes))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.stalkrTextSecondary)
             }
             Spacer()
             if badgeCount > 0 {
                 Text("\(badgeCount)")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(isEverything ? Color.chip : Color.chip.opacity(0.75)))
+                    .background(Capsule().fill(Color.stalkrWarning))
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(isSelected ? Color.stalkrSurfaceRaised : Color.clear)
+        .contentShape(Rectangle())
     }
 }
 
@@ -168,135 +308,92 @@ struct ConnectionListPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                header
-                usageBar
-            }
-            .background(.regularMaterial)
-            Divider()
+            usageBar
+            Divider().overlay(Color.stalkrHairline)
             filterBar
-            Divider()
+            Divider().overlay(Color.stalkrHairline)
 
             if filtered.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
                     Image(systemName: "checkmark.shield")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 22))
+                        .foregroundStyle(Color.stalkrTextSecondary.opacity(0.5))
                     Text("Nothing here yet.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                List(selection: $selectedConnection) {
-                    ForEach(filtered) { record in
-                        ConnectionRow(record: record)
-                            .tag(record.id)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filtered) { record in
+                            ConnectionRow(record: record, isSelected: selectedConnection == record.id)
+                                .onTapGesture { selectedConnection = record.id }
+                            Divider().overlay(Color.stalkrHairline)
+                        }
                     }
                 }
-                .listStyle(.plain)
             }
         }
-        .navigationSplitViewColumnWidth(min: 380, ideal: 480)
+        .background(Color.stalkrBase)
     }
 
-    // Identity strip: who we are and whether we're watching. Nothing else —
-    // the usage number gets its own row below instead of competing for
-    // space here.
-    private var header: some View {
-        HStack(spacing: 8) {
-            PredatorMark(color: .chip, size: 18)
-            Text("STALKR")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-            HStack(spacing: 4) {
-                Circle().fill(.green).frame(width: 5, height: 5)
-                Text("Watching")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            domainVisibilityToggle
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .overlay(alignment: .bottom) {
-            if let error = state.domainVisibilityError {
-                Text(error)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    // Usage gets its own quiet row, not stacked into the title bar.
     private var usageBar: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(ByteFormat.string(headerTotal))
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-            Text(usageRange.rawValue.lowercased())
+                .font(.system(size: 19, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color.stalkrTextPrimary)
+            Text("sent \(usageRange.rawValue.lowercased())")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.stalkrTextSecondary)
             Spacer()
-            Picker("", selection: $usageRange) {
-                ForEach(UsageRange.allCases, id: \.self) { r in
-                    Text(r.rawValue).tag(r)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 200)
-            .labelsHidden()
+            rangeTabs
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
-    private var domainVisibilityToggle: some View {
-        Button {
-            if state.domainVisibilityOn {
-                state.disableDomainVisibility()
-            } else {
-                state.enableDomainVisibility()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if state.domainVisibilityBusy {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: state.domainVisibilityOn ? "eye.fill" : "eye.slash")
+    private var rangeTabs: some View {
+        HStack(spacing: 2) {
+            ForEach(UsageRange.allCases, id: \.self) { r in
+                Button { usageRange = r } label: {
+                    Text(r.rawValue)
+                        .font(.system(size: 10.5, weight: usageRange == r ? .semibold : .regular))
+                        .foregroundStyle(usageRange == r ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                 }
-                Text(state.domainVisibilityOn ? "Real domains: On" : "Real domains: Off")
+                .buttonStyle(.plain)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(usageRange == r ? Color.stalkrSurfaceRaised : Color.clear)
+                )
             }
-            .font(.system(size: 10.5, weight: .medium))
         }
-        .buttonStyle(.bordered)
-        .tint(state.domainVisibilityOn ? .green : .secondary)
-        .disabled(state.domainVisibilityBusy)
-        .help("Runs a local DNS proxy so connections show the real domain queried, not just the IP. Requires an admin prompt to change your DNS settings.")
     }
 
     private var filterBar: some View {
         HStack(spacing: 4) {
             ForEach(ConnectionFilter.allCases, id: \.self) { f in
                 let count = countFor(f)
-                Button {
-                    filter = f
-                } label: {
+                Button { filter = f } label: {
                     HStack(spacing: 4) {
                         Text(f.rawValue)
                         if count > 0 {
                             Text("\(count)")
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(Color.stalkrTextSecondary)
                         }
                     }
                     .font(.system(size: 11, weight: filter == f ? .semibold : .regular))
+                    .foregroundStyle(filter == f ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(filter == f ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.clear))
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(filter == f ? Color.stalkrSurfaceRaised : Color.clear)
                     )
                 }
                 .buttonStyle(.plain)
@@ -304,7 +401,7 @@ struct ConnectionListPane: View {
             Spacer()
             Text("Worst first")
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Color.stalkrTextSecondary.opacity(0.7))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -321,70 +418,68 @@ struct ConnectionListPane: View {
 
 struct ConnectionRow: View {
     let record: ConnectionRecord
+    let isSelected: Bool
 
-    private var isSuspicious: Bool { record.isBlocked || record.isFlagged }
+    private var accentColor: Color? {
+        if record.isThreat { return .chipDeep }
+        if record.isFlagged { return .stalkrWarning }
+        return nil
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(isSuspicious ? Color.chip : Color.clear)
+            Rectangle()
+                .fill(accentColor ?? Color.clear)
                 .frame(width: 3)
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.host)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(isSuspicious ? Color.chip : .primary)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(accentColor ?? Color.stalkrTextPrimary)
                         .lineLimit(1)
                     if let company = record.trackerCompany {
                         Text("\(record.processName) → \(company)")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(Color.chip.opacity(0.85))
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.stalkrWarning.opacity(0.9))
                             .lineLimit(1)
                     } else {
                         Text(record.processName)
                             .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.stalkrTextSecondary)
                     }
                 }
 
                 Spacer()
 
                 if record.isThreat {
-                    Text("Threat")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(0.3)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.chipDeep))
+                    badge("Threat", fill: .chipDeep)
                 } else if record.isBlocked {
-                    Text("Stopped")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(0.3)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.chip))
+                    badge("Stopped", fill: Color.stalkrTextSecondary)
                 } else if record.isFlagged {
-                    Text("Tracker")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(0.3)
-                        .foregroundStyle(Color.chip)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.chip.opacity(0.4), lineWidth: 1))
+                    badge("Tracker", fill: .stalkrWarning)
                 }
 
                 Text(ByteFormat.string(record.bytesSent + record.bytesReceived))
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.stalkrTextSecondary)
                     .frame(width: 64, alignment: .trailing)
             }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 11)
         }
-        .background(isSuspicious ? Color.chip.opacity(0.06) : Color.clear)
+        .background(isSelected ? Color.stalkrSurfaceRaised : Color.clear)
+        .contentShape(Rectangle())
+    }
+
+    private func badge(_ text: String, fill: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold))
+            .tracking(0.3)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 4).fill(fill))
     }
 }
 
@@ -399,48 +494,29 @@ struct ConnectionDetailPane: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.host)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.stalkrTextPrimary)
                     if let company = record.trackerCompany {
                         Text(company)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.stalkrTextSecondary)
                     }
                 }
 
                 if let band = record.threatBand {
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Color.chipDeep)
-                            .frame(width: 3)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Reported malicious — \(band)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.chipDeep)
-                            Text("Matched the KRYPTIK threat feed. Sources: \(record.threatSources.joined(separator: ", "))")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.chipDeep.opacity(0.1)))
+                    calloutCard(
+                        accent: .chipDeep,
+                        title: "Reported malicious — \(band)",
+                        body: "Matched the KRYPTIK threat feed. Sources: \(record.threatSources.joined(separator: ", "))"
+                    )
                 }
 
                 if let company = record.trackerCompany {
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Color.chip)
-                            .frame(width: 3)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Identified: \(company)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.chip)
-                            Text("A third-party service that tracks app or site usage for analytics.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.chip.opacity(0.08)))
+                    calloutCard(
+                        accent: .stalkrWarning,
+                        title: "Identified: \(company)",
+                        body: "A third-party service that tracks app or site usage for analytics."
+                    )
                 }
 
                 Button {
@@ -450,24 +526,27 @@ struct ConnectionDetailPane: View {
                         Image(systemName: record.isBlocked ? "arrow.uturn.backward" : "hand.raised.fill")
                         Text(record.isBlocked ? "Allow again" : "Stop this connection")
                     }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.stalkrTextPrimary)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
                 }
-                .buttonStyle(.bordered)
-                .tint(Color.chip)
+                .buttonStyle(.plain)
+                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.stalkrHairline, lineWidth: 1))
 
                 if record.isBlocked {
                     Text("Stopped system-wide via /etc/hosts. \"Allow again\" restores it immediately.")
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                 }
 
                 if let error = state.blockErrorMessage {
                     Text(error)
                         .font(.system(size: 10))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                 }
 
-                Divider()
+                Divider().overlay(Color.stalkrHairline)
 
                 VStack(alignment: .leading, spacing: 10) {
                     statRow("Sent", ByteFormat.string(record.bytesSent))
@@ -477,29 +556,48 @@ struct ConnectionDetailPane: View {
                     statRow("Last seen", record.lastSeen.formatted(date: .omitted, time: .shortened))
                 }
 
-                Divider()
+                Divider().overlay(Color.stalkrHairline)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Used by")
                         .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.stalkrTextPrimary)
                     Text(record.processName)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                 }
             }
             .padding(16)
         }
-        .background(.regularMaterial)
+        .background(Color.stalkrBase)
+    }
+
+    private func calloutCard(accent: Color, title: String, body: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Rectangle().fill(accent).frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(body)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.stalkrTextSecondary)
+            }
+            .padding(.vertical, 2)
+        }
+        .padding(.trailing, 10)
+        .background(accent.opacity(0.08))
     }
 
     private func statRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.stalkrTextSecondary)
             Spacer()
             Text(value)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.stalkrTextPrimary)
         }
     }
 }
