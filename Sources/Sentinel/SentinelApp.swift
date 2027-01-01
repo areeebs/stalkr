@@ -28,7 +28,7 @@ struct SentinelApp: App {
         MenuBarExtra {
             ContentView()
                 .environmentObject(state)
-                .frame(width: 420, height: 560)
+                .frame(width: 340, height: 440)
         } label: {
             finStatusImage(color: hasCriticalAlert ? .red : .chip)
         }

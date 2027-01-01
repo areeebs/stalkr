@@ -221,9 +221,43 @@ struct ConnectionListPane: View {
             .pickerStyle(.segmented)
             .frame(width: 220)
             .labelsHidden()
+
+            domainVisibilityToggle
         }
         .padding(12)
         .background(.regularMaterial)
+        .overlay(alignment: .bottom) {
+            if let error = state.domainVisibilityError {
+                Text(error)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.red)
+                    .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var domainVisibilityToggle: some View {
+        Button {
+            if state.domainVisibilityOn {
+                state.disableDomainVisibility()
+            } else {
+                state.enableDomainVisibility()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if state.domainVisibilityBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: state.domainVisibilityOn ? "eye.fill" : "eye.slash")
+                }
+                Text(state.domainVisibilityOn ? "Real domains: On" : "Real domains: Off")
+            }
+            .font(.system(size: 10.5, weight: .medium))
+        }
+        .buttonStyle(.bordered)
+        .tint(state.domainVisibilityOn ? .green : .secondary)
+        .disabled(state.domainVisibilityBusy)
+        .help("Runs a local DNS proxy so connections show the real domain queried, not just the IP. Requires an admin prompt to change your DNS settings.")
     }
 
     private var filterBar: some View {
@@ -271,20 +305,23 @@ struct ConnectionListPane: View {
 struct ConnectionRow: View {
     let record: ConnectionRecord
 
+    private var isSuspicious: Bool { record.isBlocked || record.isFlagged }
+
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: record.isBlocked ? "nosign" : "circle")
+            Image(systemName: record.isBlocked ? "nosign" : (record.isFlagged ? "exclamationmark.triangle.fill" : "circle"))
                 .font(.system(size: 13))
-                .foregroundStyle(record.isBlocked ? Color.chip : Color(nsColor: .tertiaryLabelColor))
+                .foregroundStyle(isSuspicious ? Color.chip : Color(nsColor: .tertiaryLabelColor))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.host)
                     .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSuspicious ? Color.chip : .primary)
                     .lineLimit(1)
                 if let company = record.trackerCompany {
                     Text("Really goes to \(company) · \(record.processName)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.chip.opacity(0.85))
                         .lineLimit(1)
                 } else {
                     Text(record.processName)
@@ -298,6 +335,13 @@ struct ConnectionRow: View {
             if record.isBlocked {
                 Text("Blocked")
                     .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.chip))
+            } else if record.isFlagged {
+                Text("Flagged")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.chip)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -310,6 +354,11 @@ struct ConnectionRow: View {
                 .frame(width: 64, alignment: .trailing)
         }
         .padding(.vertical, 4)
+        .padding(.horizontal, isSuspicious ? 6 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSuspicious ? Color.chip.opacity(0.07) : Color.clear)
+        )
     }
 }
 

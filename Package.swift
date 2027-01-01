@@ -18,6 +18,11 @@ let package = Package(
             name: "Sentinel",
             dependencies: ["SentinelCore"],
             path: "Sources/Sentinel"
+        ),
+        .executableTarget(
+            name: "StalkrDNSHelper",
+            dependencies: ["SentinelCore"],
+            path: "Sources/StalkrDNSHelper"
         )
     ]
 )

@@ -1,6 +1,8 @@
 import Foundation
 import Combine
 import SentinelCore
+import UserNotifications
+import AppKit
 
 enum MonitorStatus: String {
     case stopped, running, permissionDenied, error
@@ -25,13 +27,29 @@ final class AppState: ObservableObject {
 
     @Published var blockErrorMessage: String?
 
+    // Real domain-name visibility via our own local DNS proxy.
+    @Published var domainVisibilityOn: Bool = false
+    @Published var domainVisibilityBusy: Bool = false
+    @Published var domainVisibilityError: String?
+
     private let networkMonitor = NetworkMonitor()
     private let dnsMonitor = DNSMonitor()
     private let fileWatcher = FileWatcher()
     private let eslMonitor = ESLoggerMonitor()
     private let byteMonitor = ByteUsageMonitor()
+    private let micMonitor = MicCameraMonitor()
     private let rules = RulesEngine()
     let dailyUsage = DailyUsageStore()
+
+    private var proxyLogReader: DNSProxyLogReader?
+    private let helperBinaryName = "StalkrDNSHelper"
+    private let proxyLogPath = "/tmp/stalkr_dns_log.jsonl"
+    // Recent (timestamp, processName) pairs from the redacted mDNSResponder
+    // log — paired against the proxy's real-domain entries by nearest
+    // timestamp, since neither source alone has both the domain and the app.
+    private var recentDNSAttribution: [(Date, String)] = []
+
+    @Published var micActive: Bool = false
 
     private var processNameCache: [Int32: String] = [:]
     private let maxFeedLength = 200
@@ -49,12 +67,119 @@ final class AppState: ObservableObject {
         startDNS()
         startESLogger()
         startByteUsage()
+        startMicMonitor()
+        requestNotificationPermission()
+        repairDNSIfNeeded()
 
         rules.onAlert = { [weak self] alert in
             DispatchQueue.main.async {
                 self?.pushAlert(alert)
             }
         }
+    }
+
+    /// Self-heal at launch: if STALKR crashed last time while the proxy was
+    /// on, the Mac could be stuck pointed at 127.0.0.1 with nothing actually
+    /// listening. Silently restore the real DNS rather than leave that.
+    private func repairDNSIfNeeded() {
+        NetworkDNSConfigurator.repairIfNeeded(helperBinaryName: helperBinaryName) { repaired in
+            if repaired {
+                DispatchQueue.main.async {
+                    self.sendNotification(
+                        title: "STALKR restored your DNS",
+                        body: "It looked like domain-visibility mode didn't shut down cleanly last time — your normal DNS is back."
+                    )
+                }
+            }
+        }
+    }
+
+    /// Turns on real domain-name visibility: one admin prompt backs up the
+    /// current DNS, points the Mac at STALKR's own proxy, and launches it as
+    /// root so it can bind port 53. From then on, every DNS query's real
+    /// domain (not the redacted `<private>` the system log shows) flows into
+    /// `connections`, correlated against the existing pid-attribution stream.
+    func enableDomainVisibility() {
+        guard !domainVisibilityOn, !domainVisibilityBusy else { return }
+        domainVisibilityBusy = true
+        domainVisibilityError = nil
+
+        guard let service = NetworkDNSConfigurator.primaryActiveService() else {
+            domainVisibilityBusy = false
+            domainVisibilityError = "Couldn't find an active network service."
+            return
+        }
+        let upstream = NetworkDNSConfigurator.currentDNSServers(for: service)
+        NetworkDNSConfigurator.backupCurrentConfig(service: service)
+
+        guard let helperPath = Bundle.main.executableURL?
+            .deletingLastPathComponent().appendingPathComponent(helperBinaryName).path else {
+            domainVisibilityBusy = false
+            domainVisibilityError = "Couldn't locate the proxy helper binary."
+            return
+        }
+
+        NetworkDNSConfigurator.enableProxy(
+            service: service, upstreamServers: upstream, helperPath: helperPath, logPath: proxyLogPath
+        ) { [weak self] success, error in
+            guard let self else { return }
+            self.domainVisibilityBusy = false
+            if success {
+                self.domainVisibilityOn = true
+                self.startProxyLogReader()
+            } else {
+                self.domainVisibilityError = error ?? "Couldn't enable domain visibility."
+                NetworkDNSConfigurator.clearBackup()
+            }
+        }
+    }
+
+    func disableDomainVisibility() {
+        guard domainVisibilityOn, !domainVisibilityBusy else { return }
+        domainVisibilityBusy = true
+        domainVisibilityError = nil
+
+        let backup = NetworkDNSConfigurator.readBackup()
+        let service = backup?.service ?? NetworkDNSConfigurator.primaryActiveService() ?? "Wi-Fi"
+        let servers = backup?.servers ?? []
+
+        NetworkDNSConfigurator.disableProxy(
+            service: service, originalServers: servers, helperBinaryName: helperBinaryName
+        ) { [weak self] success, error in
+            guard let self else { return }
+            self.domainVisibilityBusy = false
+            if success {
+                self.domainVisibilityOn = false
+                self.proxyLogReader?.stop()
+                self.proxyLogReader = nil
+                NetworkDNSConfigurator.clearBackup()
+            } else {
+                self.domainVisibilityError = error ?? "Couldn't disable domain visibility."
+            }
+        }
+    }
+
+    private func startProxyLogReader() {
+        let reader = DNSProxyLogReader(logPath: proxyLogPath)
+        reader.onEntry = { [weak self] entry in
+            self?.applyRealDomain(entry)
+        }
+        reader.start()
+        proxyLogReader = reader
+    }
+
+    /// Matches a real (unredacted) domain from our own proxy against the
+    /// nearest recent pid-attribution event from the existing DNS monitor —
+    /// neither source alone has both the domain and the requesting app.
+    private func applyRealDomain(_ entry: DNSProxyLogReader.Entry) {
+        let window: TimeInterval = 0.75
+        recentDNSAttribution.removeAll { entry.timestamp.timeIntervalSince($0.0) > 5 }
+
+        let match = recentDNSAttribution
+            .filter { abs($0.0.timeIntervalSince(entry.timestamp)) <= window }
+            .min { abs($0.0.timeIntervalSince(entry.timestamp)) < abs($1.0.timeIntervalSince(entry.timestamp)) }
+
+        recordConnection(processName: match?.1 ?? "Unknown app", host: entry.domain)
     }
 
     func stopAll() {
@@ -109,6 +234,50 @@ final class AppState: ObservableObject {
         }
         networkMonitor.start()
         networkStatus = .running
+    }
+
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func sendNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    /// Mic/camera usage can't be attributed to a specific process without
+    /// exec-level visibility (the FDA-gated eslogger path) — the frontmost
+    /// app at the moment of activation is a reasonable best-effort guess,
+    /// surfaced honestly as a guess, not a certainty.
+    private func likelyResponsibleApp() -> String {
+        NSWorkspace.shared.frontmostApplication?.localizedName ?? "an unknown app"
+    }
+
+    private func startMicMonitor() {
+        micMonitor.onMicActive = { [weak self] active in
+            guard let self else { return }
+            guard active != self.micActive else { return }
+            self.micActive = active
+            if active {
+                let guessedApp = self.likelyResponsibleApp()
+                self.sendNotification(
+                    title: "Microphone turned on",
+                    body: "Likely by \(guessedApp) — verify if this wasn't something you started."
+                )
+                self.pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "Microphone activated",
+                    detail: "Best-effort attribution: \(guessedApp)",
+                    severity: .warning,
+                    processName: guessedApp
+                ))
+            }
+        }
+        micMonitor.start()
     }
 
     private func startByteUsage() {
@@ -201,6 +370,12 @@ final class AppState: ObservableObject {
                 // same connection table network events do.
                 if event.domain != "<private>", let name = event.requestingProcessName {
                     self.recordConnection(processName: name, host: event.domain)
+                }
+                // Even when the domain itself is redacted, the pid/app
+                // attribution is real — keep it around briefly so the DNS
+                // proxy's unredacted domains can be matched against it.
+                if let name = event.requestingProcessName {
+                    self.recentDNSAttribution.append((event.timestamp, name))
                 }
             }
         }

@@ -49,26 +49,21 @@ struct ContentView: View {
             ZStack {
                 Circle()
                     .fill(.ultraThinMaterial)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 26, height: 26)
                 Circle()
                     .strokeBorder(Color.chip.opacity(0.5), lineWidth: 1)
-                    .frame(width: 34, height: 34)
-                PredatorMark(color: .chip, size: 18)
+                    .frame(width: 26, height: 26)
+                PredatorMark(color: .chip, size: 14)
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text("STALKR")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .tracking(0.5)
-                Text("Behavior & network monitor — free tier")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
+            Text("STALKR")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .tracking(0.5)
             Spacer()
             criticalCountBadge
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
     }
 
     private var criticalCountBadge: some View {
@@ -173,6 +168,14 @@ struct ContentView: View {
         }
     }
 
+    private var networkByProcess: [(name: String, events: [NetworkEvent])] {
+        var grouped: [String: [NetworkEvent]] = [:]
+        for e in state.networkEvents { grouped[e.processName, default: []].append(e) }
+        return grouped
+            .map { (name: $0.key, events: $0.value.reversed()) }
+            .sorted { $0.events.count > $1.events.count }
+    }
+
     private var networkList: some View {
         Group {
             if state.networkEvents.isEmpty {
@@ -180,11 +183,11 @@ struct ContentView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        ForEach(state.networkEvents.reversed()) { e in
-                            FeedRow(eventType: "NET", processName: e.processName, detail: "\(e.remoteAddress):\(e.remotePort)")
+                        ForEach(networkByProcess, id: \.name) { group in
+                            ProcessNetworkGroup(processName: group.name, events: group.events)
                         }
                     }
-                    .padding(12)
+                    .padding(10)
                 }
             }
         }
@@ -270,6 +273,53 @@ struct FeedRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+struct ProcessNetworkGroup: View {
+    let processName: String
+    let events: [NetworkEvent]
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.12)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(processName)
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                    Text("\(events.count)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(events.prefix(20)) { e in
+                        Text("\(e.remoteAddress):\(e.remotePort)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 26)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+        }
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
     }
 }
