@@ -11,16 +11,46 @@ import SentinelCore
 // monospace reserved strictly for genuine data (hosts, bytes, counts) —
 // never used decoratively on labels or prose.
 extension Color {
-    static let stalkrBase = Color(red: 0.039, green: 0.055, blue: 0.078)
-    static let stalkrSurface = Color(red: 0.071, green: 0.090, blue: 0.118)
-    static let stalkrSurfaceRaised = Color(red: 0.102, green: 0.125, blue: 0.157)
-    static let stalkrTextPrimary = Color(red: 0.91, green: 0.93, blue: 0.95)
-    static let stalkrTextSecondary = Color(red: 0.53, green: 0.58, blue: 0.64)
-    static let stalkrHairline = Color.white.opacity(0.08)
+    /// Near-black, not pure black — a VAPT/terminal console base rather than
+    /// the earlier navy-tinted dark mode.
+    static let stalkrBase = Color(red: 0.027, green: 0.027, blue: 0.035)
+    static let stalkrSurface = Color(red: 0.055, green: 0.055, blue: 0.067)
+    static let stalkrSurfaceRaised = Color(red: 0.086, green: 0.082, blue: 0.102)
+    static let stalkrTextPrimary = Color(red: 0.93, green: 0.93, blue: 0.95)
+    static let stalkrTextSecondary = Color(red: 0.55, green: 0.56, blue: 0.62)
+    static let stalkrHairline = Color.white.opacity(0.07)
     /// Nominal/clean status — a cold cyan, not the generic SaaS acid-green.
     static let stalkrNominal = Color(red: 0.24, green: 0.74, blue: 0.80)
     /// A tracker/medium-severity finding — amber, matched to real SOC dashboards.
     static let stalkrWarning = Color(red: 0.88, green: 0.62, blue: 0.22)
+    /// The signature glow accent — a pentest-report violet, used for emphasis
+    /// and the active/selected state, never for severity (that stays
+    /// cyan/amber/crimson so color keeps one consistent meaning).
+    static let stalkrViolet = Color(red: 0.60, green: 0.40, blue: 0.98)
+    static let stalkrViolet2 = Color(red: 0.90, green: 0.42, blue: 0.70)
+}
+
+/// A faint dot-matrix field, the kind of background texture a vulnerability
+/// scan's topology map or terminal output leaves behind — pure texture, at
+/// low enough opacity that it never competes with real data on top of it.
+struct ScanGrid: View {
+    var tint: Color = .stalkrViolet
+    var body: some View {
+        Canvas { context, size in
+            let spacing: CGFloat = 14
+            var x: CGFloat = 0
+            while x < size.width {
+                var y: CGFloat = 0
+                while y < size.height {
+                    let rect = CGRect(x: x, y: y, width: 1, height: 1)
+                    context.fill(Path(ellipseIn: rect), with: .color(tint.opacity(0.14)))
+                    y += spacing
+                }
+                x += spacing
+            }
+        }
+        .allowsHitTesting(false)
+    }
 }
 
 enum ConnectionFilter: String, CaseIterable {
@@ -57,6 +87,7 @@ struct MainWindowView: View {
         HStack(spacing: 0) {
             Rectangle()
                 .fill(systemStatusColor)
+                .shadow(color: systemStatusColor.opacity(0.8), radius: 4)
                 .frame(width: 3)
 
             if !sidebarCollapsed {
@@ -67,7 +98,9 @@ struct MainWindowView: View {
 
             VStack(spacing: 0) {
                 topStrip
-                Divider().overlay(Color.stalkrHairline)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
 
                 HStack(spacing: 0) {
                     ConnectionListPane(
@@ -101,40 +134,48 @@ struct MainWindowView: View {
     }
 
     private var topStrip: some View {
-        HStack(spacing: 10) {
-            Button {
-                withAnimation(.easeOut(duration: 0.15)) { sidebarCollapsed.toggle() }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .foregroundStyle(Color.stalkrTextSecondary)
+        GlassEffectContainer {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { sidebarCollapsed.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .foregroundStyle(Color.stalkrTextSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 8))
+                .help(sidebarCollapsed ? "Show the app list" : "Hide the app list")
+
+                PredatorMark(color: .chip, size: 16)
+                Text("STALKR")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.stalkrTextPrimary)
+                    .tracking(0.5)
+                    .shadow(color: Color.stalkrViolet.opacity(0.5), radius: 6)
+
+                HStack(spacing: 5) {
+                    Circle().fill(systemStatusColor).frame(width: 5, height: 5)
+                        .shadow(color: systemStatusColor, radius: 3)
+                    Text(statusLabel)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.stalkrTextSecondary)
+                }
+
+                Spacer()
+                domainVisibilityToggle
             }
-            .buttonStyle(.plain)
-            .help(sidebarCollapsed ? "Show the app list" : "Hide the app list")
-
-            PredatorMark(color: .chip, size: 16)
-            Text("STALKR")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.stalkrTextPrimary)
-                .tracking(0.5)
-
-            HStack(spacing: 5) {
-                Circle().fill(systemStatusColor).frame(width: 5, height: 5)
-                Text(statusLabel)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.stalkrTextSecondary)
-            }
-
-            Spacer()
-            domainVisibilityToggle
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .overlay(alignment: .bottom) {
-            if let error = state.domainVisibilityError {
-                Text(error)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.stalkrTextSecondary)
-                    .padding(.bottom, 2)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .overlay(alignment: .bottom) {
+                if let error = state.domainVisibilityError {
+                    Text(error)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.stalkrTextSecondary)
+                        .padding(.bottom, 2)
+                        .offset(y: 18)
+                }
             }
         }
     }
@@ -163,11 +204,14 @@ struct MainWindowView: View {
             }
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(state.domainVisibilityOn ? Color.stalkrNominal : Color.stalkrTextSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.stalkrHairline, lineWidth: 1))
+        .glassEffect(
+            state.domainVisibilityOn ? .regular.tint(.stalkrNominal.opacity(0.3)).interactive() : .regular.interactive(),
+            in: .rect(cornerRadius: 7)
+        )
         .disabled(state.domainVisibilityBusy)
         .help("Runs a local DNS proxy so connections show the real domain queried, not just the IP. Requires an admin prompt to change your DNS settings.")
     }
@@ -236,7 +280,9 @@ struct SenderSidebar: View {
             }
             .padding(.vertical, 10)
         }
-        .background(Color.stalkrSurface)
+        .background(
+            Color.stalkrSurface.overlay(ScanGrid().opacity(0.5))
+        )
     }
 }
 
@@ -269,7 +315,12 @@ struct SenderRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(isSelected ? Color.stalkrSurfaceRaised : Color.clear)
+        .padding(.horizontal, 6)
+        .background {
+            if isSelected {
+                Color.clear.glassEffect(.regular.tint(.stalkrViolet.opacity(0.28)), in: .rect(cornerRadius: 7))
+            }
+        }
         .contentShape(Rectangle())
     }
 }
@@ -345,6 +396,7 @@ struct ConnectionListPane: View {
             Text(ByteFormat.string(headerTotal))
                 .font(.system(size: 19, weight: .bold, design: .monospaced))
                 .foregroundStyle(Color.stalkrTextPrimary)
+                .shadow(color: Color.stalkrViolet.opacity(0.4), radius: 5)
             Text("sent \(usageRange.rawValue.lowercased())")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.stalkrTextSecondary)
@@ -356,47 +408,53 @@ struct ConnectionListPane: View {
     }
 
     private var rangeTabs: some View {
-        HStack(spacing: 2) {
-            ForEach(UsageRange.allCases, id: \.self) { r in
-                Button { usageRange = r } label: {
-                    Text(r.rawValue)
-                        .font(.system(size: 10.5, weight: usageRange == r ? .semibold : .regular))
-                        .foregroundStyle(usageRange == r ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+        GlassEffectContainer {
+            HStack(spacing: 2) {
+                ForEach(UsageRange.allCases, id: \.self) { r in
+                    Button { usageRange = r } label: {
+                        Text(r.rawValue)
+                            .font(.system(size: 10.5, weight: usageRange == r ? .semibold : .regular))
+                            .foregroundStyle(usageRange == r ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(
+                        usageRange == r ? .regular.tint(.stalkrViolet.opacity(0.25)).interactive() : .regular.interactive(),
+                        in: .rect(cornerRadius: 6)
+                    )
                 }
-                .buttonStyle(.plain)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(usageRange == r ? Color.stalkrSurfaceRaised : Color.clear)
-                )
             }
         }
     }
 
     private var filterBar: some View {
         HStack(spacing: 4) {
-            ForEach(ConnectionFilter.allCases, id: \.self) { f in
-                let count = countFor(f)
-                Button { filter = f } label: {
-                    HStack(spacing: 4) {
-                        Text(f.rawValue)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(Color.stalkrTextSecondary)
+            GlassEffectContainer {
+                HStack(spacing: 4) {
+                    ForEach(ConnectionFilter.allCases, id: \.self) { f in
+                        let count = countFor(f)
+                        Button { filter = f } label: {
+                            HStack(spacing: 4) {
+                                Text(f.rawValue)
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(Color.stalkrTextSecondary)
+                                }
+                            }
+                            .font(.system(size: 11, weight: filter == f ? .semibold : .regular))
+                            .foregroundStyle(filter == f ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
                         }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            filter == f ? .regular.tint(.stalkrViolet.opacity(0.25)).interactive() : .regular.interactive(),
+                            in: .rect(cornerRadius: 6)
+                        )
                     }
-                    .font(.system(size: 11, weight: filter == f ? .semibold : .regular))
-                    .foregroundStyle(filter == f ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(filter == f ? Color.stalkrSurfaceRaised : Color.clear)
-                    )
                 }
-                .buttonStyle(.plain)
             }
             Spacer()
             Text("Worst first")
@@ -468,7 +526,11 @@ struct ConnectionRow: View {
             .padding(.vertical, 7)
             .padding(.horizontal, 11)
         }
-        .background(isSelected ? Color.stalkrSurfaceRaised : Color.clear)
+        .background {
+            if isSelected {
+                Color.clear.glassEffect(.regular.tint(.stalkrViolet.opacity(0.22)), in: .rect(cornerRadius: 0))
+            }
+        }
         .contentShape(Rectangle())
     }
 
@@ -532,7 +594,10 @@ struct ConnectionDetailPane: View {
                     .padding(.vertical, 7)
                 }
                 .buttonStyle(.plain)
-                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.stalkrHairline, lineWidth: 1))
+                .glassEffect(
+                    record.isBlocked ? .regular.interactive() : .regular.tint(.chip.opacity(0.22)).interactive(),
+                    in: .rect(cornerRadius: 7)
+                )
 
                 if record.isBlocked {
                     Text("Stopped system-wide via /etc/hosts. \"Allow again\" restores it immediately.")

@@ -7,7 +7,7 @@ import Foundation
 /// We fetch it periodically, cache it to disk so lookups work offline
 /// between refreshes, and match outbound hosts against it locally.
 public final class KryptikFeed {
-    public static let shared = KryptikFeed()
+    nonisolated(unsafe) public static let shared = KryptikFeed()
 
     public struct Match {
         public let score: Int
