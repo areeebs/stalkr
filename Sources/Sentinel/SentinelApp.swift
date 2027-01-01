@@ -18,6 +18,13 @@ struct SentinelApp: App {
     }
 
     var body: some Scene {
+        WindowGroup("STALKR") {
+            MainWindowView()
+                .environmentObject(state)
+                .frame(minWidth: 820, minHeight: 520)
+        }
+        .defaultSize(width: 980, height: 620)
+
         MenuBarExtra {
             ContentView()
                 .environmentObject(state)

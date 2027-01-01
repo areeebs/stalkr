@@ -23,12 +23,15 @@ final class AppState: ObservableObject {
     @Published var connections: [ConnectionRecord] = []
     @Published var senders: [SenderSummary] = []
 
+    @Published var blockErrorMessage: String?
+
     private let networkMonitor = NetworkMonitor()
     private let dnsMonitor = DNSMonitor()
     private let fileWatcher = FileWatcher()
     private let eslMonitor = ESLoggerMonitor()
     private let byteMonitor = ByteUsageMonitor()
     private let rules = RulesEngine()
+    let dailyUsage = DailyUsageStore()
 
     private var processNameCache: [Int32: String] = [:]
     private let maxFeedLength = 200
@@ -36,7 +39,11 @@ final class AppState: ObservableObject {
     private var connectionIndex: [String: Int] = [:]
     private var senderIndex: [String: Int] = [:]
 
+    private var hasStarted = false
+
     func startAll() {
+        guard !hasStarted else { return }
+        hasStarted = true
         startNetwork()
         startFileWatcher()
         startDNS()
@@ -62,11 +69,33 @@ final class AppState: ObservableObject {
         eslStatus = .stopped
     }
 
+    /// Calls HostsBlocker for real: this triggers macOS's own administrator
+    /// password/Touch ID prompt, and only flips `isBlocked` once that
+    /// elevated /etc/hosts edit actually succeeds (or reverts it on failure).
     func toggleBlock(for connectionId: UUID) {
         guard let idx = connections.firstIndex(where: { $0.id == connectionId }) else { return }
-        connections[idx].isBlocked.toggle()
-        // Real network-level enforcement (a firewall rule or packet filter) is
-        // not implemented yet — this only marks the record for the UI.
+        let record = connections[idx]
+        blockErrorMessage = nil
+
+        if record.isBlocked {
+            HostsBlocker.unblock(host: record.host) { [weak self] success, error in
+                guard let self, let i = self.connections.firstIndex(where: { $0.id == connectionId }) else { return }
+                if success {
+                    self.connections[i].isBlocked = false
+                } else {
+                    self.blockErrorMessage = error
+                }
+            }
+        } else {
+            HostsBlocker.block(host: record.host) { [weak self] success, error in
+                guard let self, let i = self.connections.firstIndex(where: { $0.id == connectionId }) else { return }
+                if success {
+                    self.connections[i].isBlocked = true
+                } else {
+                    self.blockErrorMessage = error
+                }
+            }
+        }
     }
 
     private func startNetwork() {
@@ -89,6 +118,7 @@ final class AppState: ObservableObject {
                 for sample in samples {
                     self.applyByteSample(sample)
                 }
+                self.recordDailyTotalAfterSample()
             }
         }
         byteMonitor.start()
@@ -105,6 +135,14 @@ final class AppState: ObservableObject {
             senderIndex[sample.processName] = senders.count
             senders.append(summary)
         }
+    }
+
+    /// nettop reports one line per process; this is called once per full
+    /// sample round (see ByteUsageMonitor), so summing the just-applied
+    /// senders array gives this moment's true combined system total.
+    private func recordDailyTotalAfterSample() {
+        let total = senders.reduce(Int64(0)) { $0 + $1.bytesSent + $1.bytesReceived }
+        dailyUsage.recordRawTotal(total)
     }
 
     private func recordConnection(processName: String, host: String) {
