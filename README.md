@@ -8,6 +8,12 @@ A lightweight, free security monitor for macOS — menu bar network activity, kn
 
 Windows already has mature built-in (Defender) and third-party security tooling with deep OS-level hooks. macOS doesn't — Apple locks that level of access down hard, and most of what exists either costs money or demands Full Disk Access and an admin password just to install. STALKR is the opposite: a small, honest, free tool that watches what it reasonably can without asking for blanket access to your whole disk.
 
+The menu bar popover is where alerts actually show up — a tap/click opens it from anywhere:
+
+![STALKR alerts popover](docs/screenshots/alerts-popover.png)
+
+The dots next to Network/DNS/Files/Behavior are live status for each monitor. The alerts shown here are from testing the detections themselves, not real threats — "New module dropped into app bundle" and "Possible hardware fingerprinting" are this project's own verification tests firing correctly against deliberately-made test files and processes.
+
 ## What it actually does
 
 - **Live network connections** — every outbound connection on the Mac, by process, with a running per-app data-usage total.
