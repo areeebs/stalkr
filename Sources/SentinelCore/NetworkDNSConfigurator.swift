@@ -161,7 +161,13 @@ public enum NetworkDNSConfigurator {
                 } else {
                     let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                     let raw = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    DispatchQueue.main.async { completion(false, (raw?.isEmpty == false) ? raw : "Cancelled, or the password prompt was declined.") }
+                    let message: String
+                    if raw?.contains("-128") == true || raw?.localizedCaseInsensitiveContains("User canceled") == true {
+                        message = "Cancelled — you clicked \"Don't Allow\" or dismissed the password prompt. Nothing was changed."
+                    } else {
+                        message = (raw?.isEmpty == false) ? raw! : "Something went wrong running the privileged step."
+                    }
+                    DispatchQueue.main.async { completion(false, message) }
                 }
             } catch {
                 try? FileManager.default.removeItem(atPath: scriptPath)
