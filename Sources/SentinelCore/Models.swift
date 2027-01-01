@@ -90,6 +90,97 @@ public struct SentinelAlert: Identifiable, Codable {
     }
 }
 
+/// A static lookup of known analytics/tracking domains, used only to flag
+/// connections for the user's review — not a live, updated threat feed.
+public enum TrackerDatabase {
+    public static let knownTrackers: [String: String] = [
+        "omtrdc.net": "Adobe Analytics",
+        "2o7.net": "Adobe Analytics",
+        "threatmetrix.com": "LexisNexis ThreatMetrix",
+        "dynatrace.com": "Dynatrace",
+        "clarity.ms": "Microsoft Clarity",
+        "newrelic.com": "New Relic",
+        "nr-data.net": "New Relic",
+        "datadoghq.com": "Datadog",
+        "mailgun.org": "Mailgun",
+        "segment.io": "Segment",
+        "mixpanel.com": "Mixpanel",
+        "amplitude.com": "Amplitude",
+        "fullstory.com": "FullStory",
+        "hotjar.com": "Hotjar",
+        "sentry.io": "Sentry",
+        "bugsnag.com": "Bugsnag",
+        "doubleclick.net": "Google Ads",
+        "google-analytics.com": "Google Analytics"
+    ]
+
+    /// Returns the matched company name if `domain` belongs to (or is a
+    /// subdomain of) a known tracker, else nil.
+    public static func lookup(domain: String) -> String? {
+        let lower = domain.lowercased()
+        for (suffix, company) in knownTrackers where lower == suffix || lower.hasSuffix("." + suffix) {
+            return company
+        }
+        return nil
+    }
+}
+
+public struct ConnectionRecord: Identifiable, Codable {
+    public let id: UUID
+    public let host: String
+    public let processName: String
+    public var bytesSent: Int64
+    public var bytesReceived: Int64
+    public var connectionCount: Int
+    public var firstSeen: Date
+    public var lastSeen: Date
+    public var trackerCompany: String?
+    public var isBlocked: Bool
+
+    public var isFlagged: Bool { trackerCompany != nil }
+
+    public init(
+        host: String,
+        processName: String,
+        bytesSent: Int64 = 0,
+        bytesReceived: Int64 = 0,
+        connectionCount: Int = 1,
+        firstSeen: Date = Date(),
+        lastSeen: Date = Date(),
+        trackerCompany: String? = nil,
+        isBlocked: Bool = false
+    ) {
+        self.id = UUID()
+        self.host = host
+        self.processName = processName
+        self.bytesSent = bytesSent
+        self.bytesReceived = bytesReceived
+        self.connectionCount = connectionCount
+        self.firstSeen = firstSeen
+        self.lastSeen = lastSeen
+        self.trackerCompany = trackerCompany
+        self.isBlocked = isBlocked
+    }
+}
+
+public struct SenderSummary: Identifiable, Codable {
+    public let id: String
+    public let processName: String
+    public var bytesSent: Int64
+    public var bytesReceived: Int64
+    public var hostCount: Int
+    public var flaggedCount: Int
+
+    public init(processName: String, bytesSent: Int64 = 0, bytesReceived: Int64 = 0, hostCount: Int = 0, flaggedCount: Int = 0) {
+        self.id = processName
+        self.processName = processName
+        self.bytesSent = bytesSent
+        self.bytesReceived = bytesReceived
+        self.hostCount = hostCount
+        self.flaggedCount = flaggedCount
+    }
+}
+
 public final class CorrelatedProcess: Identifiable, ObservableObject {
     public let id: Int32
     public let processName: String
