@@ -322,13 +322,17 @@ struct AlertRow: View {
                 Text(alert.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.stalkrTextPrimary)
+                    .lineLimit(1)
                 Text(alert.detail)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.stalkrTextSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Spacer()
         }
         .padding(10)
         .glassEffect(.regular.tint(color.opacity(0.08)), in: .rect(cornerRadius: 9))
+        .help(alert.fullDetail ?? alert.detail)
     }
 }

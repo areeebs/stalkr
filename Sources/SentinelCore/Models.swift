@@ -79,14 +79,19 @@ public struct SentinelAlert: Identifiable, Codable {
     public let detail: String
     public let severity: Severity
     public let processName: String
+    /// The forensic specifics (full path, hash, sources) — kept out of the
+    /// card itself so the card stays a title + one short line, but still
+    /// available on hover for anyone who wants it.
+    public let fullDetail: String?
 
-    public init(timestamp: Date, title: String, detail: String, severity: Severity, processName: String) {
+    public init(timestamp: Date, title: String, detail: String, severity: Severity, processName: String, fullDetail: String? = nil) {
         self.id = UUID()
         self.timestamp = timestamp
         self.title = title
         self.detail = detail
         self.severity = severity
         self.processName = processName
+        self.fullDetail = fullDetail
     }
 }
 

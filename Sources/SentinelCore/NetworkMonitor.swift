@@ -71,7 +71,17 @@ public final class NetworkMonitor {
         // that here rather than showing "Google\x20Chrome\x20Helper".
         let processName = Self.unescapeLsofName(fields[0])
         guard let pid = Int32(fields[1]) else { return nil }
-        let name = fields.last!
+
+        // Any TCP socket with a known state (ESTABLISHED, SYN_SENT, CLOSE_WAIT,
+        // etc.) gets that state printed as its OWN trailing field, e.g.
+        // "...443 (ESTABLISHED)" — two fields, not one. Only UDP sockets (which
+        // have no TCP state) leave the address pair as the true last field.
+        // Grabbing fields.last unconditionally silently dropped every TCP
+        // connection here (it contains no "->"), which was most of them —
+        // found by testing a real, deliberately-made TCP connection that
+        // never showed up anywhere in the app despite lsof clearly seeing it.
+        let isStateSuffix = fields.last!.hasPrefix("(") && fields.last!.hasSuffix(")")
+        let name = isStateSuffix ? fields[fields.count - 2] : fields.last!
 
         guard name.contains("->") else { return nil } // skip LISTEN sockets
         let parts = name.split(separator: ">", maxSplits: 1).last.map(String.init) ?? ""
@@ -79,8 +89,7 @@ public final class NetworkMonitor {
         guard let lastColon = remotePart.range(of: ":", options: .backwards) else { return nil }
 
         let address = String(remotePart[remotePart.startIndex..<lastColon.lowerBound])
-        let portString = String(remotePart[lastColon.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "()  ESTABLISHED".replacingOccurrences(of: " ", with: "")))
-        let cleanPort = portString.prefix(while: { $0.isNumber })
+        let cleanPort = remotePart[lastColon.upperBound...].prefix(while: { $0.isNumber })
         guard let port = Int(cleanPort) else { return nil }
 
         return NetworkEvent(timestamp: Date(), pid: pid, processName: processName, remoteAddress: address, remotePort: port)

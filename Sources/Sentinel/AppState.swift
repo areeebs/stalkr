@@ -411,9 +411,10 @@ final class AppState: ObservableObject {
                 pushAlert(SentinelAlert(
                     timestamp: Date(),
                     title: "First-time network connection",
-                    detail: "\(processName) has never been seen connecting to anything before this. First destination: \(host).",
+                    detail: "\(processName) → \(host)",
                     severity: .warning,
-                    processName: processName
+                    processName: processName,
+                    fullDetail: "\(processName) has never been seen connecting to anything before this. First destination: \(host)."
                 ))
             }
             knownConnectingApps.insert(processName)
@@ -442,9 +443,10 @@ final class AppState: ObservableObject {
                 pushAlert(SentinelAlert(
                     timestamp: Date(),
                     title: "Known malicious host contacted",
-                    detail: "\(processName) → \(host) (\(threatMatch.band), score \(threatMatch.score)/100, sources: \(sourceList))",
+                    detail: "\(processName) → \(host) (\(threatMatch.band))",
                     severity: .critical,
-                    processName: processName
+                    processName: processName,
+                    fullDetail: "\(processName) → \(host) (\(threatMatch.band), score \(threatMatch.score)/100, sources: \(sourceList))"
                 ))
             }
         }
@@ -496,9 +498,10 @@ final class AppState: ObservableObject {
                 self.pushAlert(SentinelAlert(
                     timestamp: Date(),
                     title: "New startup item registered",
-                    detail: "\(event.path) — software that adds itself here runs automatically every login or boot. Review it in Finder before trusting it.",
+                    detail: fileName,
                     severity: .critical,
-                    processName: fileName
+                    processName: fileName,
+                    fullDetail: "\(event.path) — software that adds itself here runs automatically every login or boot. Review it in Finder before trusting it."
                 ))
             }
         }
@@ -517,9 +520,10 @@ final class AppState: ObservableObject {
                 self.pushAlert(SentinelAlert(
                     timestamp: Date(),
                     title: "Downloaded file matches known malware",
-                    detail: "\(path)\nSHA-256: \(hash)\nReported by: \(sources.joined(separator: ", "))",
+                    detail: "\(fileName) (\(band))",
                     severity: .critical,
-                    processName: fileName
+                    processName: fileName,
+                    fullDetail: "\(path)\nSHA-256: \(hash)\nReported by: \(sources.joined(separator: ", "))"
                 ))
             }
         }
