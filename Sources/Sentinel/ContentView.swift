@@ -139,6 +139,11 @@ struct ContentView: View {
             } else {
                 VStack(spacing: 0) {
                     HStack {
+                        if let summary = state.xprotectSummary {
+                            Text("Apple XProtect: \(summary)")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Button("Clear") { state.clearAlerts() }
                             .font(.system(size: 10.5))

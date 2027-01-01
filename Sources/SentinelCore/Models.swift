@@ -136,8 +136,14 @@ public struct ConnectionRecord: Identifiable, Codable {
     public var lastSeen: Date
     public var trackerCompany: String?
     public var isBlocked: Bool
+    /// Set when the host matched a live entry in the user's own KRYPTIK
+    /// threat-intel feed (github.com/areeebs/kryptik) — a reported-malicious
+    /// IP/CIDR/domain, not just a privacy-concern tracker.
+    public var threatBand: String?
+    public var threatSources: [String]
 
     public var isFlagged: Bool { trackerCompany != nil }
+    public var isThreat: Bool { threatBand != nil }
 
     public init(
         host: String,
@@ -148,7 +154,9 @@ public struct ConnectionRecord: Identifiable, Codable {
         firstSeen: Date = Date(),
         lastSeen: Date = Date(),
         trackerCompany: String? = nil,
-        isBlocked: Bool = false
+        isBlocked: Bool = false,
+        threatBand: String? = nil,
+        threatSources: [String] = []
     ) {
         self.id = UUID()
         self.host = host
@@ -160,6 +168,8 @@ public struct ConnectionRecord: Identifiable, Codable {
         self.lastSeen = lastSeen
         self.trackerCompany = trackerCompany
         self.isBlocked = isBlocked
+        self.threatBand = threatBand
+        self.threatSources = threatSources
     }
 }
 

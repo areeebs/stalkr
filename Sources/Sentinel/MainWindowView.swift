@@ -226,7 +226,7 @@ struct ConnectionListPane: View {
             if let error = state.domainVisibilityError {
                 Text(error)
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -350,7 +350,15 @@ struct ConnectionRow: View {
 
                 Spacer()
 
-                if record.isBlocked {
+                if record.isThreat {
+                    Text("Threat")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.3)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.chipDeep))
+                } else if record.isBlocked {
                     Text("Stopped")
                         .font(.system(size: 9.5, weight: .bold))
                         .tracking(0.3)
@@ -397,6 +405,24 @@ struct ConnectionDetailPane: View {
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                if let band = record.threatBand {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.chipDeep)
+                            .frame(width: 3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Reported malicious — \(band)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.chipDeep)
+                            Text("Matched the KRYPTIK threat feed. Sources: \(record.threatSources.joined(separator: ", "))")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.chipDeep.opacity(0.1)))
                 }
 
                 if let company = record.trackerCompany {

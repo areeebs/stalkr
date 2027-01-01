@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
     @Published var senders: [SenderSummary] = []
 
     @Published var blockErrorMessage: String?
+    @Published var xprotectSummary: String?
 
     // Real domain-name visibility via our own local DNS proxy.
     @Published var domainVisibilityOn: Bool = false
@@ -35,6 +36,12 @@ final class AppState: ObservableObject {
     private let networkMonitor = NetworkMonitor()
     private let dnsMonitor = DNSMonitor()
     private let fileWatcher = FileWatcher()
+    // Watches only the handful of places software registers itself to run
+    // automatically forever (the same technique Objective-See's BlockBlock
+    // uses) — almost all persistent malware has to write here, so this is a
+    // narrow, high-signal check rather than a broad file scan.
+    private let persistenceWatcher = FileWatcher()
+    private let downloadsScanner = DownloadsScanner()
     private let eslMonitor = ESLoggerMonitor()
     private let byteMonitor = ByteUsageMonitor()
     private let micMonitor = MicCameraMonitor()
@@ -64,12 +71,21 @@ final class AppState: ObservableObject {
         hasStarted = true
         startNetwork()
         startFileWatcher()
+        startPersistenceWatcher()
+        startDownloadsScanner()
         startDNS()
         startESLogger()
         startByteUsage()
         startMicMonitor()
         requestNotificationPermission()
         repairDNSIfNeeded()
+        KryptikFeed.shared.start()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let info = XProtectStatus.current() else { return }
+            DispatchQueue.main.async {
+                self?.xprotectSummary = "v\(info.version) (\(info.lastUpdated))"
+            }
+        }
 
         rules.onAlert = { [weak self] alert in
             DispatchQueue.main.async {
@@ -269,6 +285,19 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(Array(mutedMicApps), forKey: "stalkr.mutedMicApps") }
     }
 
+    // Apps STALKR has already seen make an outbound connection at least once.
+    // The same idea LuLu (Objective-See's firewall) uses: the moment is a
+    // brand-new process's *first-ever* network connection, not every new
+    // destination an already-known app visits (which would just be noise).
+    private var knownConnectingApps: Set<String> = {
+        if let saved = UserDefaults.standard.array(forKey: "stalkr.knownConnectingApps") as? [String] {
+            return Set(saved)
+        }
+        return []
+    }() {
+        didSet { UserDefaults.standard.set(Array(knownConnectingApps), forKey: "stalkr.knownConnectingApps") }
+    }
+
     func setMicAppMuted(_ app: String, muted: Bool) {
         if muted { mutedMicApps.insert(app) } else { mutedMicApps.remove(app) }
     }
@@ -348,9 +377,34 @@ final class AppState: ObservableObject {
         dailyUsage.recordRawTotal(total)
     }
 
+    private let launchTime = Date()
+
     private func recordConnection(processName: String, host: String) {
         let trackerCompany = TrackerDatabase.lookup(domain: host)
+        let threatMatch = KryptikFeed.shared.match(host: host)
         let key = "\(processName)|\(host)"
+
+        // First 20s after launch is a silent grace window: everything already
+        // running gets "seen" without alerting, so the very first launch
+        // doesn't fire an alert for every app already connected. After that,
+        // a process connecting for the very first time gets flagged — the
+        // moment freshly-installed software (or malware) first phones home.
+        if !knownConnectingApps.contains(processName) {
+            if Date().timeIntervalSince(launchTime) > 20 {
+                sendNotification(
+                    title: "New app is connecting to the internet",
+                    body: "\(processName) just made its first network connection (to \(host))."
+                )
+                pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "First-time network connection",
+                    detail: "\(processName) has never been seen connecting to anything before this. First destination: \(host).",
+                    severity: .warning,
+                    processName: processName
+                ))
+            }
+            knownConnectingApps.insert(processName)
+        }
 
         if let idx = connectionIndex[key] {
             connections[idx].connectionCount += 1
@@ -359,10 +413,27 @@ final class AppState: ObservableObject {
             let record = ConnectionRecord(
                 host: host,
                 processName: processName,
-                trackerCompany: trackerCompany
+                trackerCompany: trackerCompany,
+                threatBand: threatMatch?.band,
+                threatSources: threatMatch?.sources ?? []
             )
             connectionIndex[key] = connections.count
             connections.append(record)
+
+            if let threatMatch {
+                let sourceList = threatMatch.sources.joined(separator: ", ")
+                sendNotification(
+                    title: "Known malicious connection",
+                    body: "\(processName) connected to \(host) — reported by \(sourceList)."
+                )
+                pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "Known malicious host contacted",
+                    detail: "\(processName) → \(host) (\(threatMatch.band), score \(threatMatch.score)/100, sources: \(sourceList))",
+                    severity: .critical,
+                    processName: processName
+                ))
+            }
         }
 
         if let senderIdx = senderIndex[processName] {
@@ -392,6 +463,54 @@ final class AppState: ObservableObject {
         }
         fileWatcher.start(paths: paths)
         fileStatus = .running
+    }
+
+    private func startPersistenceWatcher() {
+        let home = NSHomeDirectory()
+        let paths = [
+            "\(home)/Library/LaunchAgents",
+            "/Library/LaunchAgents",
+            "/Library/LaunchDaemons"
+        ]
+        persistenceWatcher.onEvent = { [weak self] event in
+            guard let self, event.changeType == "created" || event.changeType == "renamed" else { return }
+            DispatchQueue.main.async {
+                let fileName = (event.path as NSString).lastPathComponent
+                self.sendNotification(
+                    title: "New startup item",
+                    body: "\(fileName) was just added to \(event.path.contains(home) ? "your" : "the system's") auto-start locations."
+                )
+                self.pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "New startup item registered",
+                    detail: "\(event.path) — software that adds itself here runs automatically every login or boot. Review it in Finder before trusting it.",
+                    severity: .critical,
+                    processName: fileName
+                ))
+            }
+        }
+        persistenceWatcher.start(paths: paths)
+    }
+
+    private func startDownloadsScanner() {
+        downloadsScanner.onMatch = { [weak self] path, hash, band, sources in
+            guard let self else { return }
+            let fileName = (path as NSString).lastPathComponent
+            DispatchQueue.main.async {
+                self.sendNotification(
+                    title: "Downloaded file matches known malware",
+                    body: "\(fileName) matches a confirmed-malware hash (\(band))."
+                )
+                self.pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "Downloaded file matches known malware",
+                    detail: "\(path)\nSHA-256: \(hash)\nReported by: \(sources.joined(separator: ", "))",
+                    severity: .critical,
+                    processName: fileName
+                ))
+            }
+        }
+        downloadsScanner.start()
     }
 
     // mDNSResponder on this machine produces ~15 events/second continuously
