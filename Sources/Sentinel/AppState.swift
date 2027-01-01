@@ -44,6 +44,9 @@ final class AppState: ObservableObject {
     private let persistenceWatcher = FileWatcher()
     private let downloadsScanner = DownloadsScanner()
     private let eslMonitor = ESLoggerMonitor()
+    // No-permission substitute for eslogger's exec-level hardware-fingerprinting
+    // rule — polls `ps` instead, which needs no special access at all.
+    private let hardwareProbeMonitor = HardwareProbeMonitor()
     private let byteMonitor = ByteUsageMonitor()
     private let micMonitor = MicCameraMonitor()
     private let rules = RulesEngine()
@@ -76,6 +79,7 @@ final class AppState: ObservableObject {
         startDownloadsScanner()
         startDNS()
         startESLogger()
+        startHardwareProbeMonitor()
         startByteUsage()
         startMicMonitor()
         requestNotificationPermission()
@@ -209,6 +213,7 @@ final class AppState: ObservableObject {
         dnsMonitor.stop()
         fileWatcher.stop()
         eslMonitor.stop()
+        hardwareProbeMonitor.stop()
         byteMonitor.stop()
         networkStatus = .stopped
         dnsStatus = .stopped
@@ -471,13 +476,42 @@ final class AppState: ObservableObject {
             "/Applications",
             "\(home)/Library/Application Support"
         ]
+        // The "new module dropped into an app bundle" pattern (the exact
+        // shape of the Umber Finch incident) doesn't actually need
+        // eslogger/root/Full Disk Access to catch — it's just a file
+        // CREATED under an already-installed .app's Frameworks/PlugIns/
+        // XPCServices folder, which this same FSEvents watcher on
+        // /Applications already sees for free. Checking for that pattern
+        // here instead of needing exec-level visibility.
+        let bundleMarkers = [".app/Contents/Frameworks", ".app/Contents/PlugIns", ".app/Contents/XPCServices"]
         fileWatcher.onEvent = { [weak self] event in
             DispatchQueue.main.async {
-                self?.pushCapped(&(self!.fileEvents), event)
+                guard let self else { return }
+                self.pushCapped(&self.fileEvents, event)
+                guard event.changeType == "created", bundleMarkers.contains(where: { event.path.contains($0) }) else { return }
+                let appName = Self.appBundleName(in: event.path) ?? "An installed app"
+                self.sendNotification(
+                    title: "New file added inside an installed app",
+                    body: "\(appName) gained a new file post-install — worth a look if you didn't just update it."
+                )
+                self.pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "New module dropped into app bundle",
+                    detail: "\(appName)",
+                    severity: .critical,
+                    processName: appName,
+                    fullDetail: "\(event.path) — a new file appeared post-install, the exact pattern that hid the undisclosed Umber Finch scanner inside Claude Desktop."
+                ))
             }
         }
         fileWatcher.start(paths: paths)
         fileStatus = .running
+    }
+
+    private static func appBundleName(in path: String) -> String? {
+        guard let range = path.range(of: ".app/") else { return nil }
+        let upToApp = path[path.startIndex..<range.lowerBound]
+        return (String(upToApp) as NSString).lastPathComponent
     }
 
     private func startPersistenceWatcher() {
@@ -602,6 +636,27 @@ final class AppState: ObservableObject {
         }
         eslMonitor.start()
         eslStatus = .running
+    }
+
+    private func startHardwareProbeMonitor() {
+        hardwareProbeMonitor.onThreshold = { [weak self] hit in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sendNotification(
+                    title: "Possible hardware fingerprinting",
+                    body: "\(hit.parentName) has repeatedly queried hardware/device info."
+                )
+                self.pushAlert(SentinelAlert(
+                    timestamp: Date(),
+                    title: "Possible hardware fingerprinting",
+                    detail: hit.parentName,
+                    severity: .warning,
+                    processName: hit.parentName,
+                    fullDetail: "\(hit.parentName) (pid \(hit.parentPid)) has had \(hit.count)+ ioreg/system_profiler queries running — matches the pattern seen in the Umber Finch incident."
+                ))
+            }
+        }
+        hardwareProbeMonitor.start()
     }
 
     private func pushCapped<T>(_ array: inout [T], _ element: T) {
