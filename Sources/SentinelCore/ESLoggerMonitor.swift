@@ -23,15 +23,29 @@ public final class ESLoggerMonitor {
         task.standardOutput = outPipe
         task.standardError = errPipe
 
+        // CRITICAL: empty data from `availableData` means the pipe hit EOF
+        // (the subprocess exited) — if the handler isn't torn down here,
+        // Foundation calls it again immediately, forever, in a tight loop
+        // (confirmed by profiling: ~100% CPU sustained on this one thread).
+        // eslogger exits the instant it starts without root, so this fired
+        // continuously from the moment the app launched.
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let chunk = String(data: data, encoding: .utf8) else { return }
             self?.handle(chunk: chunk)
         }
 
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let msg = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let msg = String(data: data, encoding: .utf8) else { return }
             self?.onError?(msg)
         }
 

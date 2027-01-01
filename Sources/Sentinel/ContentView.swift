@@ -137,13 +137,24 @@ struct ContentView: View {
             if state.alerts.isEmpty {
                 emptyState(icon: "checkmark.shield", text: "No alerts yet. STALKR is watching.")
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(state.alerts) { alert in
-                            AlertRow(alert: alert)
-                        }
+                VStack(spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Button("Clear") { state.clearAlerts() }
+                            .font(.system(size: 10.5))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(state.alerts) { alert in
+                                AlertRow(alert: alert)
+                            }
+                        }
+                        .padding(12)
+                    }
                 }
             }
         }

@@ -15,13 +15,14 @@ enum UsageRange: String, CaseIterable {
 
 struct MainWindowView: View {
     @EnvironmentObject var state: AppState
-    @State private var selectedSender: String? = nil  // nil = "Everything"
+    @State private var selectedSender: String? = nil  // nil = "All Apps"
     @State private var filter: ConnectionFilter = .all
     @State private var selectedConnection: ConnectionRecord.ID? = nil
     @State private var started = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SenderSidebar(selectedSender: $selectedSender)
         } content: {
             ConnectionListPane(
@@ -37,6 +38,11 @@ struct MainWindowView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // NavigationSplitView already provides its own native sidebar-toggle
+        // button in the toolbar once given a columnVisibility binding — an
+        // extra manual one here just duplicated it (two icons shown side by
+        // side). Removed; the native one already does the hover/tooltip
+        // behavior that was asked for.
         .task {
             guard !started else { return }
             started = true
@@ -74,7 +80,7 @@ struct SenderSidebar: View {
         List(selection: $selectedSender) {
             Section {
                 SenderRow(
-                    name: "Everything",
+                    name: "All Apps",
                     bytes: totalBytes,
                     badgeCount: totalFlagged,
                     isEverything: true
@@ -82,7 +88,7 @@ struct SenderSidebar: View {
                 .tag(String?.none)
             }
 
-            Section("Who's sending · \(state.senders.count) apps") {
+            Section("Applications · \(state.senders.count)") {
                 ForEach(state.senders.sorted { ($0.bytesSent + $0.bytesReceived) > ($1.bytesSent + $1.bytesReceived) }) { sender in
                     SenderRow(
                         name: sender.processName,
@@ -162,7 +168,11 @@ struct ConnectionListPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            VStack(spacing: 0) {
+                header
+                usageBar
+            }
+            .background(.regularMaterial)
             Divider()
             filterBar
             Divider()
@@ -192,48 +202,55 @@ struct ConnectionListPane: View {
         .navigationSplitViewColumnWidth(min: 380, ideal: 480)
     }
 
+    // Identity strip: who we are and whether we're watching. Nothing else —
+    // the usage number gets its own row below instead of competing for
+    // space here.
     private var header: some View {
-        HStack(spacing: 10) {
-            PredatorMark(color: .chip, size: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("STALKR")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                HStack(spacing: 4) {
-                    Circle().fill(.green).frame(width: 5, height: 5)
-                    Text("Watching")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(ByteFormat.string(headerTotal))
-                    .font(.system(size: 16, weight: .bold))
-                Text("sent \(usageRange.rawValue.lowercased())")
+        HStack(spacing: 8) {
+            PredatorMark(color: .chip, size: 18)
+            Text("STALKR")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+            HStack(spacing: 4) {
+                Circle().fill(.green).frame(width: 5, height: 5)
+                Text("Watching")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
+            Spacer()
+            domainVisibilityToggle
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) {
+            if let error = state.domainVisibilityError {
+                Text(error)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    // Usage gets its own quiet row, not stacked into the title bar.
+    private var usageBar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(ByteFormat.string(headerTotal))
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+            Text(usageRange.rawValue.lowercased())
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer()
             Picker("", selection: $usageRange) {
                 ForEach(UsageRange.allCases, id: \.self) { r in
                     Text(r.rawValue).tag(r)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 220)
+            .frame(width: 200)
             .labelsHidden()
-
-            domainVisibilityToggle
         }
-        .padding(12)
-        .background(.regularMaterial)
-        .overlay(alignment: .bottom) {
-            if let error = state.domainVisibilityError {
-                Text(error)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.red)
-                    .padding(.bottom, 2)
-            }
-        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
     }
 
     private var domainVisibilityToggle: some View {
@@ -308,57 +325,58 @@ struct ConnectionRow: View {
     private var isSuspicious: Bool { record.isBlocked || record.isFlagged }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: record.isBlocked ? "nosign" : (record.isFlagged ? "exclamationmark.triangle.fill" : "circle"))
-                .font(.system(size: 13))
-                .foregroundStyle(isSuspicious ? Color.chip : Color(nsColor: .tertiaryLabelColor))
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(isSuspicious ? Color.chip : Color.clear)
+                .frame(width: 3)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(record.host)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isSuspicious ? Color.chip : .primary)
-                    .lineLimit(1)
-                if let company = record.trackerCompany {
-                    Text("Really goes to \(company) · \(record.processName)")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.chip.opacity(0.85))
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.host)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isSuspicious ? Color.chip : .primary)
                         .lineLimit(1)
-                } else {
-                    Text(record.processName)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                    if let company = record.trackerCompany {
+                        Text("\(record.processName) → \(company)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Color.chip.opacity(0.85))
+                            .lineLimit(1)
+                    } else {
+                        Text(record.processName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
                 }
+
+                Spacer()
+
+                if record.isBlocked {
+                    Text("Stopped")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.3)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.chip))
+                } else if record.isFlagged {
+                    Text("Tracker")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.3)
+                        .foregroundStyle(Color.chip)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.chip.opacity(0.4), lineWidth: 1))
+                }
+
+                Text(ByteFormat.string(record.bytesSent + record.bytesReceived))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 64, alignment: .trailing)
             }
-
-            Spacer()
-
-            if record.isBlocked {
-                Text("Blocked")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.chip))
-            } else if record.isFlagged {
-                Text("Flagged")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.chip)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.chip.opacity(0.15)))
-            }
-
-            Text(ByteFormat.string(record.bytesSent + record.bytesReceived))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .frame(width: 64, alignment: .trailing)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, isSuspicious ? 6 : 0)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSuspicious ? Color.chip.opacity(0.07) : Color.clear)
-        )
+        .background(isSuspicious ? Color.chip.opacity(0.06) : Color.clear)
     }
 }
 
@@ -383,27 +401,28 @@ struct ConnectionDetailPane: View {
 
                 if let company = record.trackerCompany {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "eye.fill")
-                            .foregroundStyle(Color.chip)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.chip)
+                            .frame(width: 3)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Known tracker")
+                            Text("Identified: \(company)")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Color.chip)
-                            Text("\(company) reports how an app or site is being used.")
+                            Text("A third-party service that tracks app or site usage for analytics.")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.chip.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.chip.opacity(0.08)))
                 }
 
                 Button {
                     state.toggleBlock(for: record.id)
                 } label: {
                     HStack {
-                        Image(systemName: record.isBlocked ? "arrow.uturn.backward" : "nosign")
-                        Text(record.isBlocked ? "Undo the block" : "Block")
+                        Image(systemName: record.isBlocked ? "arrow.uturn.backward" : "hand.raised.fill")
+                        Text(record.isBlocked ? "Allow again" : "Stop this connection")
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -411,7 +430,7 @@ struct ConnectionDetailPane: View {
                 .tint(Color.chip)
 
                 if record.isBlocked {
-                    Text("Blocked for every app on this Mac — redirected to nowhere via /etc/hosts. Undo restores normal resolution immediately.")
+                    Text("Stopped system-wide via /etc/hosts. \"Allow again\" restores it immediately.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -461,6 +480,7 @@ struct ConnectionDetailPane: View {
 
 enum ByteFormat {
     static func string(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        guard bytes > 0 else { return "0 KB" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }

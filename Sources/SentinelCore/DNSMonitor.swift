@@ -16,9 +16,17 @@ public final class DNSMonitor {
         let pipe = Pipe()
         task.standardOutput = pipe
 
+        // Same EOF-busy-loop hazard fixed in ESLoggerMonitor: if the handler
+        // isn't torn down once the pipe is empty/closed, Foundation re-calls
+        // it immediately forever. `log stream` normally stays alive, but
+        // this guards against it exiting unexpectedly too.
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let chunk = String(data: data, encoding: .utf8) else { return }
             self?.handle(chunk: chunk)
         }
 

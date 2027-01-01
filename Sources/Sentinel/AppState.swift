@@ -257,13 +257,41 @@ final class AppState: ObservableObject {
         NSWorkspace.shared.frontmostApplication?.localizedName ?? "an unknown app"
     }
 
+    // Apps the user trusts enough not to be bothered about — defaults to
+    // Claude itself, since using voice with this very app is the most common
+    // false-positive-feeling case. Persisted so it's remembered across launches.
+    @Published var mutedMicApps: Set<String> = {
+        if let saved = UserDefaults.standard.array(forKey: "stalkr.mutedMicApps") as? [String] {
+            return Set(saved)
+        }
+        return ["Claude"]
+    }() {
+        didSet { UserDefaults.standard.set(Array(mutedMicApps), forKey: "stalkr.mutedMicApps") }
+    }
+
+    func setMicAppMuted(_ app: String, muted: Bool) {
+        if muted { mutedMicApps.insert(app) } else { mutedMicApps.remove(app) }
+    }
+
+    private var micDebounceWorkItem: DispatchWorkItem?
+
     private func startMicMonitor() {
         micMonitor.onMicActive = { [weak self] active in
             guard let self else { return }
+            self.micDebounceWorkItem?.cancel()
             guard active != self.micActive else { return }
-            self.micActive = active
-            if active {
+
+            // Rapid on/off flapping (common with short voice utterances)
+            // otherwise produces a duplicate alert per flicker — only act
+            // once the new state has actually held for a moment.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.micActive = active
+                guard active else { return }
+
                 let guessedApp = self.likelyResponsibleApp()
+                guard !self.mutedMicApps.contains(guessedApp) else { return }
+
                 self.sendNotification(
                     title: "Microphone turned on",
                     body: "Likely by \(guessedApp) — verify if this wasn't something you started."
@@ -276,8 +304,14 @@ final class AppState: ObservableObject {
                     processName: guessedApp
                 ))
             }
+            self.micDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
         }
         micMonitor.start()
+    }
+
+    func clearAlerts() {
+        alerts.removeAll()
     }
 
     private func startByteUsage() {
@@ -360,10 +394,41 @@ final class AppState: ObservableObject {
         fileStatus = .running
     }
 
+    // mDNSResponder on this machine produces ~15 events/second continuously
+    // (verified live, independent of this app) — dispatching each one to the
+    // main thread individually was the real cause of sustained high CPU/fan
+    // noise, by forcing that many SwiftUI updates a second. Buffer off the
+    // main thread and flush in small batches instead.
+    private var pendingDNSEvents: [DNSEvent] = []
+    private var dnsFlushTimer: DispatchSourceTimer?
+
     private func startDNS() {
         dnsMonitor.onEvent = { [weak self] event in
-            DispatchQueue.main.async {
-                guard let self else { return }
+            guard let self else { return }
+            self.dnsQueue.async {
+                self.pendingDNSEvents.append(event)
+            }
+        }
+        dnsMonitor.start()
+        dnsStatus = .running
+
+        let timer = DispatchSource.makeTimerSource(queue: dnsQueue)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        timer.setEventHandler { [weak self] in self?.flushPendingDNSEvents() }
+        timer.resume()
+        dnsFlushTimer = timer
+    }
+
+    private let dnsQueue = DispatchQueue(label: "stalkr.dns.buffer")
+
+    private func flushPendingDNSEvents() {
+        guard !pendingDNSEvents.isEmpty else { return }
+        let batch = pendingDNSEvents
+        pendingDNSEvents.removeAll(keepingCapacity: true)
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for event in batch {
                 self.pushCapped(&self.dnsEvents, event)
                 // Domain names (not raw IPs) are what the tracker lookup needs,
                 // and what's shown to the user, so resolved lookups feed the
@@ -378,9 +443,12 @@ final class AppState: ObservableObject {
                     self.recentDNSAttribution.append((event.timestamp, name))
                 }
             }
+            // Always prune regardless of whether the proxy correlation path
+            // runs — previously this array only shrank inside
+            // applyRealDomain(), so with the proxy off it grew forever.
+            let cutoff = Date().addingTimeInterval(-5)
+            self.recentDNSAttribution.removeAll { $0.0 < cutoff }
         }
-        dnsMonitor.start()
-        dnsStatus = .running
     }
 
     private func startESLogger() {
