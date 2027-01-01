@@ -94,7 +94,7 @@ struct ContentView: View {
             StatusBadge(label: "Network", status: state.networkStatus)
             StatusBadge(label: "DNS", status: state.dnsStatus)
             StatusBadge(label: "Files", status: state.fileStatus)
-            StatusBadge(label: "Behavior", status: state.eslStatus)
+            StatusBadge(label: "Behavior", status: state.eslStatus, mutedWhenInactive: true)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
@@ -110,13 +110,13 @@ struct ContentView: View {
                         HStack(spacing: 5) {
                             Image(systemName: t.symbol)
                                 .font(.system(size: 11, weight: .semibold))
-                                .symbolEffect(.pulse, options: .repeating, isActive: t == .network)
                             Text(t.rawValue)
                                 .font(.system(size: 12, weight: tab == t ? .semibold : .medium))
                         }
                         .foregroundStyle(tab == t ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .glassEffect(
@@ -223,8 +223,13 @@ struct ContentView: View {
 struct StatusBadge: View {
     let label: String
     let status: MonitorStatus
+    /// Behavior monitoring needs root + Full Disk Access this app doesn't
+    /// request, so its non-running states are an expected limitation, not
+    /// something gone wrong — shown as calm and neutral instead of alarming.
+    var mutedWhenInactive: Bool = false
 
     private var color: Color {
+        if mutedWhenInactive, status != .running { return Color.stalkrTextSecondary }
         switch status {
         case .running: return .stalkrNominal
         case .stopped: return Color.stalkrTextSecondary

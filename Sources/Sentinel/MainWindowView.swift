@@ -175,8 +175,7 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .glassEffect(.regular.tint(systemStatusColor.opacity(0.14)), in: .rect(cornerRadius: 14))
-            .animation(.easeInOut(duration: 0.4), value: systemStatusColor)
+            .glassEffect(.regular.tint(.stalkrViolet.opacity(0.05)), in: .rect(cornerRadius: 14))
             .overlay(alignment: .bottom) {
                 if let error = state.domainVisibilityError {
                     Text(error)
