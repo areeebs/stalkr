@@ -37,6 +37,10 @@ codesign --force --deep -s - STALKR.app
 open STALKR.app
 ```
 
+## Contributors
+
+- [Ahmed Areeb](https://github.com/areeebs)
+
 ## License
 
 Personal project, no license file yet — ask before reusing.
