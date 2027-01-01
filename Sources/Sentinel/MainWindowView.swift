@@ -30,6 +30,26 @@ extension Color {
     static let stalkrViolet2 = Color(red: 0.90, green: 0.42, blue: 0.70)
 }
 
+/// The backdrop the glass panels actually refract against — plain flat black
+/// behind a glass material looks identical to a solid fill, so this gives it
+/// something to show through: a dark radial glow in the corners, violet and
+/// the brand crimson, very low intensity.
+struct BackdropGlow: View {
+    var body: some View {
+        ZStack {
+            Color.stalkrBase
+            RadialGradient(
+                colors: [Color.stalkrViolet.opacity(0.16), .clear],
+                center: .topLeading, startRadius: 0, endRadius: 420
+            )
+            RadialGradient(
+                colors: [Color.chip.opacity(0.10), .clear],
+                center: .bottomTrailing, startRadius: 0, endRadius: 480
+            )
+        }
+    }
+}
+
 /// A faint dot-matrix field, the kind of background texture a vulnerability
 /// scan's topology map or terminal output leaves behind — pure texture, at
 /// low enough opacity that it never competes with real data on top of it.
@@ -93,7 +113,6 @@ struct MainWindowView: View {
             if !sidebarCollapsed {
                 SenderSidebar(selectedSender: $selectedSender)
                     .frame(width: 220)
-                Divider().overlay(Color.stalkrHairline)
             }
 
             VStack(spacing: 0) {
@@ -110,8 +129,6 @@ struct MainWindowView: View {
                     )
                     .frame(minWidth: 380, idealWidth: 460)
 
-                    Divider().overlay(Color.stalkrHairline)
-
                     Group {
                         if let id = selectedConnection, let record = state.connections.first(where: { $0.id == id }) {
                             ConnectionDetailPane(record: record)
@@ -122,9 +139,8 @@ struct MainWindowView: View {
                     .frame(minWidth: 300)
                 }
             }
-            .background(Color.stalkrBase)
         }
-        .background(Color.stalkrBase)
+        .background(BackdropGlow())
         .frame(minWidth: 860, minHeight: 520)
         .task {
             guard !started else { return }
@@ -224,7 +240,7 @@ struct MainWindowView: View {
                 .foregroundStyle(Color.stalkrTextSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.stalkrBase)
+        .glassEffect(.regular, in: .rect(cornerRadius: 0))
     }
 }
 
@@ -280,9 +296,10 @@ struct SenderSidebar: View {
             }
             .padding(.vertical, 10)
         }
-        .background(
-            Color.stalkrSurface.overlay(ScanGrid().opacity(0.5))
-        )
+        .background {
+            ScanGrid().opacity(0.5)
+        }
+        .glassEffect(.regular.tint(.stalkrViolet.opacity(0.05)), in: .rect(cornerRadius: 0))
     }
 }
 
@@ -388,7 +405,7 @@ struct ConnectionListPane: View {
                 }
             }
         }
-        .background(Color.stalkrBase)
+        .glassEffect(.regular, in: .rect(cornerRadius: 0))
     }
 
     private var usageBar: some View {
@@ -634,7 +651,7 @@ struct ConnectionDetailPane: View {
             }
             .padding(16)
         }
-        .background(Color.stalkrBase)
+        .glassEffect(.regular, in: .rect(cornerRadius: 0))
     }
 
     private func calloutCard(accent: Color, title: String, body: String) -> some View {
