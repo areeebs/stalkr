@@ -183,7 +183,8 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            .glassEffect(.regular.tint(systemStatusColor.opacity(0.14)), in: .rect(cornerRadius: 14))
+            .animation(.easeInOut(duration: 0.4), value: systemStatusColor)
             .overlay(alignment: .bottom) {
                 if let error = state.domainVisibilityError {
                     Text(error)
@@ -426,7 +427,7 @@ struct ConnectionListPane: View {
 
     private var rangeTabs: some View {
         GlassEffectContainer {
-            HStack(spacing: 2) {
+            HStack(spacing: 8) {
                 ForEach(UsageRange.allCases, id: \.self) { r in
                     Button { usageRange = r } label: {
                         Text(r.rawValue)
@@ -448,7 +449,7 @@ struct ConnectionListPane: View {
     private var filterBar: some View {
         HStack(spacing: 4) {
             GlassEffectContainer {
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     ForEach(ConnectionFilter.allCases, id: \.self) { f in
                         let count = countFor(f)
                         Button { filter = f } label: {

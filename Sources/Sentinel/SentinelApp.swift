@@ -25,7 +25,6 @@ struct SentinelApp: App {
         }
         .defaultSize(width: 980, height: 620)
         .windowStyle(.hiddenTitleBar)
-        .windowToolbarStyle(.unifiedCompact)
 
         MenuBarExtra {
             ContentView()
