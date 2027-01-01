@@ -1,0 +1,5 @@
+.build/
+*.app
+windows/**/bin/
+windows/**/obj/
+.DS_Store

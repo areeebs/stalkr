@@ -1,0 +1,53 @@
+name: Windows build & smoke test
+
+on:
+  push:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+  workflow_dispatch: {}
+
+jobs:
+  build-and-test:
+    # GitHub-hosted Windows runners are free for public repos, and included
+    # in the free minutes quota for private repos (at a 2x multiplier).
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore
+        run: dotnet restore windows/StalkrWindows/StalkrWindows.csproj
+
+      - name: Build
+        run: dotnet build windows/StalkrWindows/StalkrWindows.csproj --configuration Release --no-restore
+
+      - name: Smoke test — file watcher (no elevation needed)
+        shell: pwsh
+        run: |
+          $exe = "windows\StalkrWindows\bin\Release\net8.0\StalkrWindows.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--files" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          New-Item -ItemType File -Path "$env:LOCALAPPDATA\stalkr-ci-test-file.txt" -Force | Out-Null
+          Start-Sleep -Seconds 3
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "File watcher smoke test completed (see job log above for [FILES] lines)."
+
+      - name: Smoke test — ETW network monitor (Administrator, runner is already elevated)
+        shell: pwsh
+        run: |
+          $exe = "windows\StalkrWindows\bin\Release\net8.0\StalkrWindows.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--network" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          try { Invoke-WebRequest -Uri "https://example.com" -UseBasicParsing | Out-Null } catch {}
+          Start-Sleep -Seconds 3
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "ETW network smoke test completed (see job log above for [NET] lines)."
