@@ -37,11 +37,27 @@ public final class KryptikFeed {
     private var hashes: [String: Entry] = [:]
     private let queue = DispatchQueue(label: "stalkr.kryptikfeed")
 
+    /// Surfaced in the UI so it's never a silent background fetch — shows
+    /// whether the live KRYPTIK feed has actually been reached, how many
+    /// indicators are loaded, and when they were last refreshed.
+    public struct Status {
+        public let indicatorCount: Int
+        public let lastRefreshed: Date?
+        public let lastRefreshFailed: Bool
+        public init(indicatorCount: Int, lastRefreshed: Date?, lastRefreshFailed: Bool) {
+            self.indicatorCount = indicatorCount
+            self.lastRefreshed = lastRefreshed
+            self.lastRefreshFailed = lastRefreshFailed
+        }
+    }
+    nonisolated(unsafe) public private(set) var status = Status(indicatorCount: 0, lastRefreshed: nil, lastRefreshFailed: false)
+    public var onStatusChange: (() -> Void)?
+
     private init() {
         loadFromCache()
     }
 
-    public func start(refreshEvery seconds: TimeInterval = 6 * 3600) {
+    public func start(refreshEvery seconds: TimeInterval = 30 * 60) {
         refresh()
         Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -49,11 +65,20 @@ public final class KryptikFeed {
     }
 
     public func refresh() {
-        URLSession.shared.dataTask(with: feedURL) { [weak self] data, _, _ in
-            guard let self, let data else { return }
+        URLSession.shared.dataTask(with: feedURL) { [weak self] data, _, error in
+            guard let self else { return }
+            guard let data else {
+                self.status = Status(indicatorCount: self.status.indicatorCount, lastRefreshed: self.status.lastRefreshed, lastRefreshFailed: true)
+                self.onStatusChange?()
+                return
+            }
             self.queue.async {
                 self.ingest(data)
                 try? data.write(to: self.cachePath)
+                DispatchQueue.main.async {
+                    self.status = Status(indicatorCount: self.exactIPs.count + self.domains.count + self.cidrs.count + self.hashes.count, lastRefreshed: Date(), lastRefreshFailed: false)
+                    self.onStatusChange?()
+                }
             }
         }.resume()
     }
@@ -61,6 +86,7 @@ public final class KryptikFeed {
     private func loadFromCache() {
         guard let data = try? Data(contentsOf: cachePath) else { return }
         ingest(data)
+        status = Status(indicatorCount: exactIPs.count + domains.count + cidrs.count + hashes.count, lastRefreshed: nil, lastRefreshFailed: false)
     }
 
     private func ingest(_ data: Data) {

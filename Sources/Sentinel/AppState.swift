@@ -27,6 +27,7 @@ final class AppState: ObservableObject {
 
     @Published var blockErrorMessage: String?
     @Published var xprotectSummary: String?
+    @Published var kryptikStatus = KryptikFeed.Status(indicatorCount: 0, lastRefreshed: nil, lastRefreshFailed: false)
 
     // Real domain-name visibility via our own local DNS proxy.
     @Published var domainVisibilityOn: Bool = false
@@ -79,6 +80,11 @@ final class AppState: ObservableObject {
         startMicMonitor()
         requestNotificationPermission()
         repairDNSIfNeeded()
+        kryptikStatus = KryptikFeed.shared.status
+        KryptikFeed.shared.onStatusChange = { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async { self.kryptikStatus = KryptikFeed.shared.status }
+        }
         KryptikFeed.shared.start()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let info = XProtectStatus.current() else { return }
@@ -357,14 +363,21 @@ final class AppState: ObservableObject {
     }
 
     private func applyByteSample(_ sample: ByteUsageMonitor.Sample) {
-        if let idx = senderIndex[sample.processName] {
+        // nettop (this sample) and lsof (recordConnection, below) can each
+        // truncate or spell the same process's name differently, which used
+        // to split one real process into two sender rows — one with byte
+        // totals, one with the actual connections, so selecting either
+        // looked broken. Prefer whatever lsof has already resolved for this
+        // exact pid so both paths agree on one name.
+        let name = processNameCache[sample.pid] ?? sample.processName
+        if let idx = senderIndex[name] {
             senders[idx].bytesSent = sample.bytesOut
             senders[idx].bytesReceived = sample.bytesIn
         } else {
-            var summary = SenderSummary(processName: sample.processName)
+            var summary = SenderSummary(processName: name)
             summary.bytesSent = sample.bytesOut
             summary.bytesReceived = sample.bytesIn
-            senderIndex[sample.processName] = senders.count
+            senderIndex[name] = senders.count
             senders.append(summary)
         }
     }

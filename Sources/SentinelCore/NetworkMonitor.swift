@@ -25,7 +25,12 @@ public final class NetworkMonitor {
     private func poll() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        task.arguments = ["-i", "-P", "-n"]
+        // +c0 disables lsof's default COMMAND-column truncation (otherwise
+        // "Google Chrome Helper (Renderer)" gets cut to a handful of chars) —
+        // without it, the name here could silently stop matching the
+        // untruncated name nettop reports for the same process in
+        // ByteUsageMonitor, splitting one real process into two sender rows.
+        task.arguments = ["-i", "-P", "-n", "+c0"]
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = Pipe() // discard stderr (permission-denied lines for other users' procs)
@@ -60,7 +65,11 @@ public final class NetworkMonitor {
         let fields = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
         guard fields.count >= 9 else { return nil }
 
-        let processName = fields[0]
+        // +c0 (unlimited COMMAND width) makes lsof escape any space inside a
+        // process name as the literal text "\x20" instead of a real space,
+        // to keep the name from being misread as a field separator — undo
+        // that here rather than showing "Google\x20Chrome\x20Helper".
+        let processName = Self.unescapeLsofName(fields[0])
         guard let pid = Int32(fields[1]) else { return nil }
         let name = fields.last!
 
@@ -75,5 +84,23 @@ public final class NetworkMonitor {
         guard let port = Int(cleanPort) else { return nil }
 
         return NetworkEvent(timestamp: Date(), pid: pid, processName: processName, remoteAddress: address, remotePort: port)
+    }
+
+    private static func unescapeLsofName(_ s: String) -> String {
+        guard s.contains("\\x") else { return s }
+        var result = ""
+        let chars = Array(s)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\", i + 3 < chars.count, chars[i + 1] == "x",
+               let byte = UInt8(String(chars[i + 2...i + 3]), radix: 16) {
+                result.append(Character(UnicodeScalar(byte)))
+                i += 4
+            } else {
+                result.append(chars[i])
+                i += 1
+            }
+        }
+        return result
     }
 }

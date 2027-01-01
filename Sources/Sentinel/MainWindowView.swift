@@ -170,14 +170,6 @@ struct MainWindowView: View {
                     .tracking(0.5)
                     .shadow(color: Color.stalkrViolet.opacity(0.5), radius: 6)
 
-                HStack(spacing: 5) {
-                    Circle().fill(systemStatusColor).frame(width: 5, height: 5)
-                        .shadow(color: systemStatusColor, radius: 3)
-                    Text(statusLabel)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.stalkrTextSecondary)
-                }
-
                 Spacer()
                 domainVisibilityToggle
             }
@@ -195,12 +187,6 @@ struct MainWindowView: View {
                 }
             }
         }
-    }
-
-    private var statusLabel: String {
-        if state.connections.contains(where: \.isThreat) { return "Threat detected" }
-        if state.connections.contains(where: \.isFlagged) { return "Flags present" }
-        return "Watching"
     }
 
     private var domainVisibilityToggle: some View {
@@ -388,9 +374,16 @@ struct ConnectionListPane: View {
                     Image(systemName: "checkmark.shield")
                         .font(.system(size: 22))
                         .foregroundStyle(Color.stalkrTextSecondary.opacity(0.5))
-                    Text("Nothing here yet.")
+                    Text(filter == .all ? "No outbound connections seen yet for this app." : "Nothing matches this filter.")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.stalkrTextSecondary)
+                    if filter == .all && selectedSender != nil {
+                        Text("Checked every 2 seconds — some system services (like mDNSResponder) mostly talk over local multicast rather than routed connections, so they may rarely or never show one here.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.stalkrTextSecondary.opacity(0.7))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 260)
+                    }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -534,6 +527,8 @@ struct ConnectionRow: View {
                     badge("Stopped", fill: Color.stalkrTextSecondary)
                 } else if record.isFlagged {
                     badge("Tracker", fill: .stalkrWarning)
+                } else {
+                    badge("Clean", fill: .stalkrNominal.opacity(0.7))
                 }
 
                 Text(ByteFormat.string(record.bytesSent + record.bytesReceived))

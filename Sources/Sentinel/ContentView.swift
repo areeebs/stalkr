@@ -3,8 +3,14 @@ import SentinelCore
 
 enum SentinelTab: String, CaseIterable {
     case alerts = "Alerts"
-    case feed = "Live Feed"
     case network = "Network"
+
+    var symbol: String {
+        switch self {
+        case .alerts: return "bell.badge.fill"
+        case .network: return "dot.radiowaves.left.and.right"
+        }
+    }
 }
 
 /// Aggressive crimson accent, layered over the frosted "silicon" glass material.
@@ -18,17 +24,16 @@ struct ContentView: View {
     @State private var tab: SentinelTab = .alerts
     @State private var started = false
 
+    private var systemStatusColor: Color {
+        if state.connections.contains(where: \.isThreat) { return .chipDeep }
+        if state.connections.contains(where: \.isFlagged) { return .stalkrWarning }
+        return .stalkrNominal
+    }
+
     var body: some View {
         ZStack {
-            // Water-finish base: layered translucent materials read correctly
-            // in both light and dark mode automatically (no manual color math).
-            Rectangle()
-                .fill(.regularMaterial)
-            LinearGradient(
-                colors: [Color.chip.opacity(0.10), Color.clear, Color.chipDeep.opacity(0.06)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color.stalkrBase
+            BackdropGlow()
 
             VStack(spacing: 0) {
                 header
@@ -48,16 +53,20 @@ struct ContentView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(.ultraThinMaterial)
-                    .frame(width: 26, height: 26)
-                Circle()
-                    .strokeBorder(Color.chip.opacity(0.5), lineWidth: 1)
+                    .fill(Color.stalkrSurfaceRaised)
                     .frame(width: 26, height: 26)
                 PredatorMark(color: .chip, size: 14)
             }
+            .glassEffect(.regular, in: .circle)
             Text("STALKR")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .tracking(0.5)
+                .foregroundStyle(Color.stalkrTextPrimary)
+                .shadow(color: Color.stalkrViolet.opacity(0.45), radius: 5)
+            Circle()
+                .fill(systemStatusColor)
+                .frame(width: 5, height: 5)
+                .shadow(color: systemStatusColor, radius: 3)
             Spacer()
             criticalCountBadge
         }
@@ -75,7 +84,7 @@ struct ContentView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(.red))
+                    .background(Capsule().fill(Color.chipDeep))
             }
         }
     }
@@ -92,30 +101,31 @@ struct ContentView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(SentinelTab.allCases, id: \.self) { t in
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) { tab = t }
-                } label: {
-                    Text(t.rawValue)
-                        .font(.system(size: 12, weight: tab == t ? .semibold : .medium))
-                        .foregroundStyle(tab == t ? .primary : .secondary)
+        GlassEffectContainer {
+            HStack(spacing: 8) {
+                ForEach(SentinelTab.allCases, id: \.self) { t in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { tab = t }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: t.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                                .symbolEffect(.pulse, options: .repeating, isActive: t == .network)
+                            Text(t.rawValue)
+                                .font(.system(size: 12, weight: tab == t ? .semibold : .medium))
+                        }
+                        .foregroundStyle(tab == t ? Color.stalkrTextPrimary : Color.stalkrTextSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7)
-                                .fill(tab == t ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.clear))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .strokeBorder(tab == t ? Color.chip.opacity(0.4) : Color.clear, lineWidth: 1)
-                        )
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(
+                        tab == t ? .regular.tint(.stalkrViolet.opacity(0.25)).interactive() : .regular.interactive(),
+                        in: .rect(cornerRadius: 7)
+                    )
                 }
-                .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.05)))
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
@@ -125,8 +135,6 @@ struct ContentView: View {
         switch tab {
         case .alerts:
             alertsList
-        case .feed:
-            feedList
         case .network:
             networkList
         }
@@ -142,13 +150,13 @@ struct ContentView: View {
                         if let summary = state.xprotectSummary {
                             Text("Apple XProtect: \(summary)")
                                 .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.stalkrTextSecondary)
                         }
                         Spacer()
                         Button("Clear") { state.clearAlerts() }
                             .font(.system(size: 10.5))
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.stalkrTextSecondary)
                     }
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
@@ -160,25 +168,6 @@ struct ContentView: View {
                         }
                         .padding(12)
                     }
-                }
-            }
-        }
-    }
-
-    private var feedList: some View {
-        Group {
-            if state.behaviorEvents.isEmpty && state.fileEvents.isEmpty {
-                emptyState(icon: "waveform.path.ecg", text: state.eslStatus == .permissionDenied
-                    ? "Behavior feed needs root + Full Disk Access. See setup."
-                    : "Waiting for activity…")
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(state.behaviorEvents.reversed()) { e in
-                            FeedRow(eventType: e.eventType, processName: e.processName, detail: e.targetPath)
-                        }
-                    }
-                    .padding(12)
                 }
             }
         }
@@ -214,15 +203,16 @@ struct ContentView: View {
             Spacer()
             ZStack {
                 Circle()
-                    .fill(.ultraThinMaterial)
+                    .fill(Color.stalkrSurfaceRaised)
                     .frame(width: 52, height: 52)
                 Image(systemName: icon)
                     .font(.system(size: 20))
                     .foregroundStyle(Color.chip.opacity(0.8))
             }
+            .glassEffect(.regular, in: .circle)
             Text(text)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.stalkrTextSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
             Spacer()
@@ -236,10 +226,10 @@ struct StatusBadge: View {
 
     private var color: Color {
         switch status {
-        case .running: return .green
-        case .stopped: return .gray
-        case .permissionDenied: return .orange
-        case .error: return .red
+        case .running: return .stalkrNominal
+        case .stopped: return Color.stalkrTextSecondary
+        case .permissionDenied: return .stalkrWarning
+        case .error: return .chipDeep
         }
     }
 
@@ -251,45 +241,11 @@ struct StatusBadge: View {
                 .shadow(color: color.opacity(0.7), radius: status == .running ? 3 : 0)
             Text(label)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.stalkrTextSecondary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(
-            Capsule().fill(.ultraThinMaterial)
-        )
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-    }
-}
-
-struct FeedRow: View {
-    let eventType: String
-    let processName: String
-    let detail: String?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(eventType.uppercased())
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(Color.chipDeep)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Color.chip.opacity(0.15)))
-                .frame(minWidth: 46, alignment: .leading)
-            Text(processName)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
@@ -306,17 +262,18 @@ struct ProcessNetworkGroup: View {
                 HStack(spacing: 8) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                         .frame(width: 10)
                     Text(processName)
                         .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.stalkrTextPrimary)
                     Spacer()
                     Text("\(events.count)")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.stalkrTextSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        .background(Capsule().fill(Color.stalkrSurfaceRaised))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -329,14 +286,14 @@ struct ProcessNetworkGroup: View {
                     ForEach(events.prefix(20)) { e in
                         Text("\(e.remoteAddress):\(e.remotePort)")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.stalkrTextSecondary)
                             .padding(.leading, 26)
                     }
                 }
                 .padding(.bottom, 6)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.stalkrSurface))
     }
 }
 
@@ -345,8 +302,8 @@ struct AlertRow: View {
 
     private var color: Color {
         switch alert.severity {
-        case .critical: return .red
-        case .warning: return .orange
+        case .critical: return .chipDeep
+        case .warning: return .stalkrWarning
         case .info: return Color.chip
         }
     }
@@ -359,20 +316,14 @@ struct AlertRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(alert.title)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.stalkrTextPrimary)
                 Text(alert.detail)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.stalkrTextSecondary)
             }
             Spacer()
         }
         .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 9)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(color.opacity(0.25), lineWidth: 1)
-        )
+        .glassEffect(.regular.tint(color.opacity(0.08)), in: .rect(cornerRadius: 9))
     }
 }
