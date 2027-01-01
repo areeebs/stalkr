@@ -41,9 +41,8 @@ public final class ByteUsageMonitor {
         do {
             try task.run()
             self.process = task
-            onStatusChange?(.running)
         } catch {
-            onStatusChange?(.error)
+            onError?("Failed to launch nettop: \(error.localizedDescription)")
         }
     }
 
